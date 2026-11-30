@@ -27,7 +27,10 @@ class PunchExceptions extends Component
 
     public const PERMISSION = 'manage_attendance';
 
-    public const TABS = ['exceptions' => 'IN / OUT exceptions', 'proxy' => 'Suspected proxy'];
+    public const TABS = ['exceptions' => 'IN / OUT exceptions', 'reports' => 'Employee reports', 'proxy' => 'Suspected proxy'];
+
+    /** What each dialog outcome does. */
+    private const OUTCOMES = ['undo', 'confirmed', 'dismissed', 'approve_report', 'reject_report', 'undo_report'];
 
     #[Url(except: 'exceptions')]
     public string $tab = 'exceptions';
@@ -146,7 +149,7 @@ class PunchExceptions extends Component
         $this->authorizeView();
         $row = AttendanceException::with('employee')->findOrFail($id);
         abort_unless($row->employee && Auth::user()->coversEmployee($row->employee), 403);
-        abort_unless(in_array($outcome, ['undo', AttendanceException::STATUS_CONFIRMED, AttendanceException::STATUS_DISMISSED], true), 404);
+        abort_unless(in_array($outcome, self::OUTCOMES, true), 404);
 
         $this->actingId = $row->id;
         $this->actingOutcome = $outcome;
@@ -165,6 +168,15 @@ class PunchExceptions extends Component
             if ($this->actingOutcome === 'undo') {
                 $service->undo(Auth::user(), $row, $this->actingNote);
                 $message = 'Exception undone — the punch it added was removed.';
+            } elseif ($this->actingOutcome === 'approve_report') {
+                $service->approveReport(Auth::user(), $row, $this->actingNote);
+                $message = 'Report approved — the punch that was not theirs is set aside and the day recalculated.';
+            } elseif ($this->actingOutcome === 'reject_report') {
+                $service->rejectReport(Auth::user(), $row, $this->actingNote);
+                $message = 'Report rejected — nothing changed.';
+            } elseif ($this->actingOutcome === 'undo_report') {
+                $service->undoReport(Auth::user(), $row, $this->actingNote);
+                $message = 'Approval undone — the punch counts again.';
             } else {
                 $service->review(Auth::user(), $row, $this->actingOutcome, $this->actingNote);
                 $message = $this->actingOutcome === AttendanceException::STATUS_CONFIRMED ? 'Marked as proxy attendance.' : 'Flag dismissed.';
@@ -198,16 +210,21 @@ class PunchExceptions extends Component
         $reach = $this->reach();
         $from = $this->validDate($this->from) ?? Carbon::today()->subDays(29)->toDateString();
         $to = $this->validDate($this->to) ?? Carbon::today()->toDateString();
-        $kind = $this->tab === 'proxy' ? AttendanceException::KIND_SUSPECTED_PROXY : AttendanceException::KIND_MISSED_PUNCH;
+        $kind = match ($this->tab) {
+            'proxy' => AttendanceException::KIND_SUSPECTED_PROXY,
+            'reports' => AttendanceException::KIND_CARD_REPORT,
+            default => AttendanceException::KIND_MISSED_PUNCH,
+        };
         $search = trim($this->search);
 
         $rows = AttendanceException::query()
-            ->with(['employee.user', 'employee.department', 'relatedEmployee.user', 'creator', 'reviewer'])
+            ->with(['employee.user', 'employee.department', 'relatedEmployee.user', 'creator', 'reviewer', 'punch'])
             ->where('kind', $kind)
             ->whereBetween('work_date', [min($from, $to), max($from, $to)])
             ->when($reach !== null, fn ($q) => $q->whereIn('employee_id', $reach))
             ->when($this->status !== '' && $this->status !== 'all', fn ($q) => $q->where('status', $this->status))
             ->when($this->tab === 'proxy' && $this->status === '', fn ($q) => $q->where('status', AttendanceException::STATUS_OPEN))
+            ->when($this->tab === 'reports' && $this->status === '', fn ($q) => $q->where('status', AttendanceException::STATUS_REQUESTED))
             ->when($this->tab === 'proxy' && $this->signal !== '', fn ($q) => $q->where('signal', $this->signal))
             ->when($search !== '', fn ($q) => $q->whereHas('employee', fn ($e) => $e->where(fn ($w) => $w->where('employee_id', 'like', "%{$search}%")
                 ->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$search}%")))))
@@ -215,6 +232,8 @@ class PunchExceptions extends Component
             ->paginate(20);
 
         $openProxy = AttendanceException::suspectedProxy()->where('status', AttendanceException::STATUS_OPEN)
+            ->when($reach !== null, fn ($q) => $q->whereIn('employee_id', $reach))->count();
+        $openReports = AttendanceException::cardReports()->where('status', AttendanceException::STATUS_REQUESTED)
             ->when($reach !== null, fn ($q) => $q->whereIn('employee_id', $reach))->count();
 
         $formPunches = collect();
@@ -226,11 +245,12 @@ class PunchExceptions extends Component
         return view('livewire.attendance.punch-exceptions', [
             'rows' => $rows,
             'openProxy' => $openProxy,
+            'openReports' => $openReports,
             'employees' => Employee::with('user')->whereHas('user')->where('status', 'active')
                 ->when($reach !== null, fn ($q) => $q->whereIn('id', $reach))->get()
                 ->sortBy(fn (Employee $e) => $e->user?->name)->values(),
             'formPunches' => $formPunches,
-            'acting' => $this->actingId ? AttendanceException::with('employee.user')->find($this->actingId) : null,
+            'acting' => $this->actingId ? AttendanceException::with(['employee.user', 'relatedEmployee.user', 'punch'])->find($this->actingId) : null,
         ])->layout('layouts.app', ['title' => 'Punch Exceptions']);
     }
 

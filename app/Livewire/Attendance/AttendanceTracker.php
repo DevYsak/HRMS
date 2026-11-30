@@ -10,6 +10,7 @@ use App\Livewire\Concerns\ShowsTodayActivity;
 use App\Models\Attendance;
 use App\Models\AttendanceDailyScore;
 use App\Models\AttendanceDailySummary;
+use App\Models\AttendanceException;
 use App\Models\AttendancePunch;
 use App\Models\AttendanceRegularisation;
 use App\Models\AttendanceSetting;
@@ -30,11 +31,13 @@ use App\Notifications\RegularisationReviewedNotification;
 use App\Services\AiAssistant;
 use App\Services\Attendance\AttendanceCalculator;
 use App\Services\Attendance\AttendanceCoach;
+use App\Services\Attendance\AttendanceExceptionService;
 use App\Services\Attendance\AttendanceRateService;
 use App\Services\Attendance\AttendanceScoreEngine;
 use App\Services\Attendance\AttendanceWindowService;
 use App\Services\Attendance\HolidayResolver;
 use App\Services\Attendance\MissedPunchTracker;
+use App\Services\Attendance\ProxyAttendanceDetector;
 use App\Services\Attendance\PunchClassifier;
 use App\Services\Attendance\PunchTimeline as PunchTimelineEngine;
 use App\Services\Attendance\ShiftProgress;
@@ -2388,6 +2391,113 @@ class AttendanceTracker extends Component
             ->where('employee_id', $employee->id)
             ->where('work_date', '>=', now()->subDays(90)->toDateString())
             ->latest('id')->limit(8)->get();
+    }
+
+    // ── ID card OUT report: punched with a colleague (the IN is always the employee's own face) ──
+
+    public string $cardDate = '';
+
+    public string $cardCase = 'colleague_used_my_card';
+
+    public string $cardColleagueId = '';
+
+    public string $cardPunchId = '';
+
+    public string $cardTime = '';
+
+    public string $cardActualOut = '';
+
+    public string $cardNote = '';
+
+    /** Open the form to report an ID card OUT punched with a colleague. */
+    public function openCardReport(?string $date = null): void
+    {
+        $this->reset(['cardColleagueId', 'cardPunchId', 'cardTime', 'cardActualOut', 'cardNote']);
+        $this->cardCase = 'colleague_used_my_card';
+        $parsed = $date ? \DateTimeImmutable::createFromFormat('!Y-m-d', $date) : false;
+        $this->cardDate = $parsed && $parsed->format('Y-m-d') === $date && $date <= now()->toDateString() ? $date : now()->toDateString();
+        $this->resetErrorBag();
+        $this->modal('card-report')->show();
+    }
+
+    public function updatedCardDate(): void
+    {
+        $this->cardPunchId = '';
+    }
+
+    public function updatedCardCase(): void
+    {
+        $this->reset(['cardPunchId', 'cardTime', 'cardActualOut']);
+        $this->resetErrorBag();
+    }
+
+    /** Send the report to HR — nothing changes until HR approves it. */
+    public function saveCardReport(AttendanceExceptionService $service): void
+    {
+        $mine = $this->cardCase === 'colleague_used_my_card';
+        $this->validate([
+            'cardDate' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'cardCase' => ['required', 'in:'.implode(',', array_keys(AttendanceException::CARD_CASES))],
+            'cardColleagueId' => ['required', 'integer'],
+            'cardPunchId' => $mine ? ['required', 'integer'] : ['nullable'],
+            'cardTime' => $mine ? ['nullable'] : ['required', 'date_format:H:i'],
+            'cardActualOut' => ['nullable', 'date_format:H:i'],
+            'cardNote' => ['required', 'string', 'min:5', 'max:2000'],
+        ], [], ['cardColleagueId' => 'colleague', 'cardPunchId' => 'ID card punch', 'cardTime' => 'time', 'cardActualOut' => 'time you left', 'cardNote' => 'what happened']);
+
+        try {
+            $service->reportCardUse(Auth::user(), $this->cardDate, $this->cardCase, (int) $this->cardColleagueId,
+                $mine ? (int) $this->cardPunchId : null, $mine ? null : $this->cardTime, $mine ? ($this->cardActualOut ?: null) : null, $this->cardNote);
+        } catch (\DomainException $e) {
+            $this->addError('cardNote', $e->getMessage());
+
+            return;
+        }
+
+        $this->reset(['cardColleagueId', 'cardPunchId', 'cardTime', 'cardActualOut', 'cardNote']);
+        unset($this->myCardReports);
+        \Flux::toast('Sent to HR. Your attendance changes only if HR approves it.', variant: 'success');
+    }
+
+    /**
+     * The employee's ID card punches on the chosen day (device reads, not
+     * already set aside) — the ones they can say were not theirs.
+     *
+     * @return Collection<int, AttendancePunch>
+     */
+    #[Computed]
+    public function cardPunches(): Collection
+    {
+        $employee = Auth::user()->employee;
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $this->cardDate);
+        if (! $employee || ! $parsed) {
+            return collect();
+        }
+
+        return AttendancePunch::where('employee_id', $employee->id)->where('punch_date', $parsed->format('Y-m-d'))
+            ->whereIn('method', ProxyAttendanceDetector::CARD_METHODS)->whereNull('excluded_at')
+            ->where(fn ($q) => $q->whereNull('source')->orWhereNotIn('source', ProxyAttendanceDetector::NON_DEVICE_SOURCES))
+            ->orderBy('punched_at')->get();
+    }
+
+    /** @return Collection<int, Employee> colleagues to choose from (active, not me) */
+    #[Computed]
+    public function cardColleagues(): Collection
+    {
+        return Employee::with('user')->whereHas('user')->where('status', 'active')
+            ->where('id', '!=', Auth::user()->employee?->id ?? 0)
+            ->get()->sortBy(fn (Employee $e) => $e->user?->name)->values();
+    }
+
+    /** @return Collection<int, AttendanceException> the employee's recent ID card reports */
+    #[Computed]
+    public function myCardReports(): Collection
+    {
+        $employee = Auth::user()->employee;
+
+        return $employee
+            ? AttendanceException::cardReports()->with(['relatedEmployee.user', 'reviewer'])->where('employee_id', $employee->id)->latest('id')->limit(10)->get()
+            : collect();
     }
 
     public function openRegularisation($date)

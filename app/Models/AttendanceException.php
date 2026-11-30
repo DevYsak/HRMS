@@ -29,6 +29,9 @@ class AttendanceException extends Model
 
     public const KIND_SUSPECTED_PROXY = 'suspected_proxy';
 
+    /** An employee's own report of an ID card OUT punched with a colleague. */
+    public const KIND_CARD_REPORT = 'card_report';
+
     /** The punch source an exception writes. Device sync never writes it. */
     public const PUNCH_SOURCE = 'exception';
 
@@ -41,6 +44,21 @@ class AttendanceException extends Model
     public const STATUS_CONFIRMED = 'confirmed';
 
     public const STATUS_DISMISSED = 'dismissed';
+
+    public const STATUS_REQUESTED = 'requested';
+
+    public const STATUS_APPROVED = 'approved';
+
+    public const STATUS_REJECTED = 'rejected';
+
+    /** What an employee can report about an ID card OUT (their IN is always their own face). */
+    public const CARD_CASES = [
+        'colleague_used_my_card' => 'A colleague punched OUT with my ID card',
+        'used_colleague_card' => 'I punched OUT with a colleague\'s ID card',
+    ];
+
+    /** How far back an employee can report a card OUT. */
+    public const REPORT_WINDOW_DAYS = 31;
 
     /** The punch methods an exception stands in for. */
     public const METHODS = ['face' => 'Face recognition', 'id_card' => 'ID card'];
@@ -102,6 +120,22 @@ class AttendanceException extends Model
     public function scopeSuspectedProxy(Builder $query): void
     {
         $query->where('kind', self::KIND_SUSPECTED_PROXY);
+    }
+
+    public function scopeCardReports(Builder $query): void
+    {
+        $query->where('kind', self::KIND_CARD_REPORT);
+    }
+
+    /** The card case of a report (colleague_used_my_card | used_colleague_card). */
+    public function cardCase(): ?string
+    {
+        return $this->evidence['case'] ?? null;
+    }
+
+    public function cardCaseLabel(): string
+    {
+        return self::CARD_CASES[$this->cardCase()] ?? 'ID card OUT';
     }
 
     public function methodLabel(): string

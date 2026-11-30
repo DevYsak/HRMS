@@ -40,7 +40,8 @@
                     <li class="flex items-center gap-1.5" data-punch="{{ $p['direction'] ?? 'unknown' }}">
                         <span class="size-2 shrink-0 rounded-full {{ ($p['direction'] ?? null) === 'in' ? 'bg-emerald-400' : (($p['direction'] ?? null) === 'out' ? 'bg-orange-400' : 'bg-zinc-400') }}"></span>
                         <span class="whitespace-nowrap text-xs font-semibold tabular-nums text-white">{{ $label($p['direction'] ?? null) }} {{ $p['time'] }}</span>
-                        @if($note($p['source'] ?? null))<span class="text-[11px] text-zinc-400">{{ $note($p['source'] ?? null) }}</span>@endif
+                        @if(! empty($p['excluded']))<span class="text-[11px] text-rose-300">Not theirs · set aside by HR</span>
+                        @elseif($note($p['source'] ?? null))<span class="text-[11px] text-zinc-400">{{ $note($p['source'] ?? null) }}</span>@endif
                     </li>
                 @endforeach
             </ol>

@@ -23,6 +23,7 @@
         'duplicate' => ['Read twice', 'bg-zinc-100 text-zinc-600 dark:bg-white/10 dark:text-zinc-300', 'bg-zinc-300 dark:bg-zinc-600'],
         'ignored' => ['Ignored', 'bg-zinc-100 text-zinc-600 dark:bg-white/10 dark:text-zinc-300', 'bg-zinc-300 dark:bg-zinc-600'],
         'superseded' => ['Replaced', 'bg-zinc-100 text-zinc-600 dark:bg-white/10 dark:text-zinc-300', 'bg-zinc-300 dark:bg-zinc-600'],
+        'excluded' => ['Not theirs', 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300', 'bg-zinc-300 dark:bg-zinc-600'],
         'missed' => ['Not regularised', 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300', 'bg-rose-500'],
         'missed_corrected' => ['Corrected', 'bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300', 'bg-violet-500'],
     ];
@@ -34,6 +35,7 @@
         $hl['trail_counts']['duplicate'] ?? 0 ? ($hl['trail_counts']['duplicate']).' read twice' : null,
         $hl['trail_counts']['ignored'] ?? 0 ? ($hl['trail_counts']['ignored']).' ignored' : null,
         $hl['trail_counts']['superseded'] ?? 0 ? ($hl['trail_counts']['superseded']).' replaced' : null,
+        $hl['trail_counts']['excluded'] ?? 0 ? ($hl['trail_counts']['excluded']).' set aside' : null,
         $hl['missed_count'] ? $hl['missed_count'].' missed' : null,
     ])->filter()->implode(' · ');
     $eventStyle = fn (string $kind): array => match ($kind) {

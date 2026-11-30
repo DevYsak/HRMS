@@ -83,11 +83,18 @@ class PunchTimeline
         [$sameDay, $otherDay] = $ordered->partition(fn (AttendancePunch $p) => $p->source !== 'system_auto'
             && ($p->punched_at->isSameDay($day)
                 || ($windowEnd !== null && $p->punched_at->greaterThan($day) && $p->punched_at->lessThanOrEqualTo($windowEnd))));
+        // A punch HR set aside as not the employee's own (an ID card a
+        // colleague used) stays in the raw audit list, flagged, but is never
+        // part of the day.
+        [$excluded, $sameDay] = $sameDay->partition(fn (AttendancePunch $p) => $p->excluded_at !== null);
         [$kept, $flags, $duplicateCount, $conflictCount] = $this->mergeNoise($sameDay->values());
         foreach ($otherDay as $p) {
             $flags[spl_object_id($p)] = ['ignored', $p->source === 'system_auto'
                 ? 'Ignored — system-generated checkout, not a real punch'
                 : 'Ignored — stamped '.$p->punched_at->format('d M h:i A').', another day'];
+        }
+        foreach ($excluded as $p) {
+            $flags[spl_object_id($p)] = ['excluded', 'Excluded by HR — '.($p->excluded_reason ?: 'not the employee\'s own punch')];
         }
 
         $hasDirection = $kept->contains(fn (AttendancePunch $p) => $this->effectiveDirection($p) !== null);

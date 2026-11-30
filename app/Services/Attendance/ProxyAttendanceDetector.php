@@ -70,6 +70,7 @@ class ProxyAttendanceDetector
         $punches = AttendancePunch::query()
             ->whereBetween('punch_date', [$lookbackStart->toDateString(), $end->toDateString()])
             ->where(fn ($q) => $q->whereNull('source')->orWhereNotIn('source', self::NON_DEVICE_SOURCES))
+            ->whereNull('excluded_at')   // explained and set aside by HR
             ->orderBy('punched_at')
             ->get(['id', 'employee_id', 'punched_at', 'punch_date', 'method', 'device_serial', 'source']);
         if ($punches->isEmpty()) {

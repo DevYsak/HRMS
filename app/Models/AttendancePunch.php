@@ -27,6 +27,7 @@ class AttendancePunch extends Model
         return [
             'punched_at' => 'datetime',
             'punch_date' => 'date',
+            'excluded_at' => 'datetime',
             'employee_code' => 'integer',
         ];
     }

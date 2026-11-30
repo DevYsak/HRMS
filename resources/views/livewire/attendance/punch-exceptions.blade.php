@@ -13,9 +13,16 @@
         'confirmed' => 'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-500/30',
         'dismissed' => 'bg-zinc-100 text-zinc-600 ring-zinc-200 dark:bg-white/5 dark:text-zinc-300 dark:ring-white/10',
     ];
-    $statusLabel = ['applied' => 'Applied', 'reverted' => 'Undone', 'open' => 'To review', 'confirmed' => 'Proxy confirmed', 'dismissed' => 'Dismissed'];
+    $chip += [
+        'requested' => $chip['open'],
+        'approved' => $chip['applied'],
+        'rejected' => $chip['dismissed'],
+    ];
+    $statusLabel = ['applied' => 'Applied', 'reverted' => 'Undone', 'open' => 'To review', 'confirmed' => 'Proxy confirmed', 'dismissed' => 'Dismissed',
+        'requested' => 'Waiting', 'approved' => 'Approved', 'rejected' => 'Rejected'];
     $input = 'rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[13px] text-zinc-700 focus:border-orange-400 focus:ring-0 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200';
     $isProxy = $tab === 'proxy';
+    $isReports = $tab === 'reports';
 @endphp
 
 <flux:main class="min-h-screen bg-[#FFF8F3] p-4 md:p-6">
@@ -54,6 +61,7 @@
                     ])>
                         {{ $label }}
                         @if($key === 'proxy' && $openProxy > 0)<span class="rounded-full bg-rose-500 px-1.5 py-px text-[11px] font-semibold text-white" data-open-proxy>{{ $openProxy }}</span>@endif
+                        @if($key === 'reports' && $openReports > 0)<span class="rounded-full bg-amber-500 px-1.5 py-px text-[11px] font-semibold text-white" data-open-reports>{{ $openReports }}</span>@endif
                     </button>
                 @endforeach
             </nav>
@@ -70,6 +78,11 @@
                         <option value="">To review</option>
                         <option value="confirmed">Proxy confirmed</option>
                         <option value="dismissed">Dismissed</option>
+                    @elseif($isReports)
+                        <option value="">Waiting for HR</option>
+                        <option value="approved">Approved</option>
+                        <option value="rejected">Rejected</option>
+                        <option value="reverted">Undone</option>
                     @else
                         <option value="">Any status</option>
                         <option value="applied">Applied</option>
@@ -89,7 +102,46 @@
         @if($rows->isEmpty())
             <div class="px-5 py-14 text-center">
                 <flux:icon :icon="$isProxy ? 'shield-check' : 'finger-print'" class="mx-auto mb-2 size-9 text-zinc-300" />
-                <p class="text-sm text-zinc-500">{{ $isProxy ? 'Nothing to review — no suspected proxy attendance in these dates.' : 'No IN / OUT exceptions in these dates.' }}</p>
+                <p class="text-sm text-zinc-500">{{ $isProxy ? 'Nothing to review — no suspected proxy attendance in these dates.' : ($isReports ? 'No ID card reports from employees in these dates.' : 'No IN / OUT exceptions in these dates.') }}</p>
+            </div>
+        @elseif($isReports)
+            <div class="overflow-x-auto">
+                <table class="w-full min-w-[1040px] text-left text-[13px]" data-reports-table>
+                    <thead class="border-b border-orange-100/70 bg-orange-50/40 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:border-white/10 dark:bg-white/[0.02] dark:text-zinc-400">
+                        <tr><th class="px-5 py-2.5">Date</th><th class="py-2.5">Employee</th><th class="py-2.5">What they report</th><th class="py-2.5">ID card OUT</th><th class="py-2.5">Status</th><th class="px-5 py-2.5"><span class="sr-only">Actions</span></th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-zinc-100 dark:divide-white/5">
+                        @foreach($rows as $row)
+                            @php $usedMine = $row->cardCase() === 'colleague_used_my_card'; @endphp
+                            <tr wire:key="report-{{ $row->id }}" data-report-row="{{ $row->id }}" data-case="{{ $row->cardCase() }}" class="align-top text-zinc-700 dark:text-zinc-200">
+                                <td class="whitespace-nowrap px-5 py-3">{{ $row->work_date->toImmutable()->userDate() }}<div class="text-xs text-zinc-400">{{ $row->work_date->format('l') }}</div></td>
+                                <td class="py-3"><div class="font-semibold text-zinc-900 dark:text-white">{{ $row->employee?->user?->name ?? '—' }}</div><div class="text-xs text-zinc-500">{{ $row->employee?->employee_id }}</div></td>
+                                <td class="max-w-sm py-3">
+                                    <div class="font-semibold text-zinc-900 dark:text-white">{{ $usedMine ? 'A colleague punched OUT with their ID card' : 'They punched OUT with a colleague\'s ID card' }}</div>
+                                    <div class="text-xs text-rose-600 dark:text-rose-400">Colleague: {{ $row->relatedEmployee?->user?->name ?? '—' }}</div>
+                                    <div class="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400" title="{{ $row->reason }}">“{{ \Illuminate\Support\Str::limit((string) $row->reason, 120) }}”</div>
+                                </td>
+                                <td class="whitespace-nowrap py-3">
+                                    <div><span class="font-semibold tabular-nums">{{ $row->punched_at?->toImmutable()->userTime() }}</span> <span class="text-xs text-zinc-500">{{ $usedMine ? 'on their record' : 'on '.\Illuminate\Support\Str::before((string) ($row->relatedEmployee?->user?->name ?? 'colleague'), ' ').'\'s record' }}</span></div>
+                                    @if($usedMine && ($row->evidence['actual_out'] ?? null))<div class="text-xs text-zinc-500">Really left {{ \Carbon\CarbonImmutable::parse($row->work_date->toDateString().' '.$row->evidence['actual_out'])->userTime() }}</div>@endif
+                                </td>
+                                <td class="py-3">
+                                    <span class="rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset {{ $chip[$row->status] ?? $chip['reverted'] }}">{{ $statusLabel[$row->status] ?? ucfirst($row->status) }}</span>
+                                    @if($row->reviewed_at)<div class="mt-0.5 max-w-[14rem] text-xs text-zinc-500" title="{{ $row->review_note }}">{{ $row->reviewer?->name ?? '—' }}: {{ \Illuminate\Support\Str::limit((string) $row->review_note, 60) }}</div>@endif
+                                </td>
+                                <td class="whitespace-nowrap px-5 py-3 text-right">
+                                    <a href="{{ route('attendance.employees', ['employee' => $row->employee_id, 'day' => $row->work_date->toDateString()]) }}" wire:navigate class="mr-1 text-xs font-semibold text-orange-600 hover:underline dark:text-orange-400">View day</a>
+                                    @if($row->status === 'requested')
+                                        <button type="button" wire:click="openAct({{ $row->id }}, 'approve_report')" class="rounded-lg border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:border-emerald-500/30 dark:text-emerald-300" data-approve-report="{{ $row->id }}">Approve</button>
+                                        <button type="button" wire:click="openAct({{ $row->id }}, 'reject_report')" class="rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-semibold text-zinc-600 transition hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-300" data-reject-report="{{ $row->id }}">Reject</button>
+                                    @elseif($row->status === 'approved')
+                                        <button type="button" wire:click="openAct({{ $row->id }}, 'undo_report')" class="rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-semibold text-zinc-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-white/10 dark:text-zinc-300" data-undo-report="{{ $row->id }}">Undo</button>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
             </div>
         @elseif(! $isProxy)
             <div class="overflow-x-auto">
@@ -260,10 +312,14 @@
         @if($acting)
             <div class="space-y-4">
                 <div>
-                    <flux:heading size="lg">{{ match ($actingOutcome) { 'undo' => 'Undo this exception', 'confirmed' => 'Confirm proxy attendance', default => 'Dismiss this flag' } }}</flux:heading>
+                    <flux:heading size="lg">{{ match ($actingOutcome) { 'undo' => 'Undo this exception', 'confirmed' => 'Confirm proxy attendance', 'approve_report' => 'Approve this report', 'reject_report' => 'Reject this report', 'undo_report' => 'Undo the approval', default => 'Dismiss this flag' } }}</flux:heading>
                     <flux:subheading>
                         {{ $acting->employee?->user?->name }} · {{ $acting->work_date->toImmutable()->userDate() }}
                         @if($actingOutcome === 'undo') — removes the {{ strtoupper((string) $acting->direction) }} at {{ $acting->punched_at?->toImmutable()->userTime() }} it added.
+                        @elseif($actingOutcome === 'approve_report' && $acting->cardCase() === 'colleague_used_my_card') — the ID card OUT at {{ $acting->punched_at?->toImmutable()->userTime() }} is set aside (kept, not counted){{ ($acting->evidence['actual_out'] ?? null) ? ' and '.\Carbon\CarbonImmutable::parse($acting->work_date->toDateString().' '.$acting->evidence['actual_out'])->userTime().' is added as their OUT' : '' }}.
+                        @elseif($actingOutcome === 'approve_report') — {{ $acting->relatedEmployee?->user?->name ?? 'the colleague' }}'s ID card punch near {{ $acting->punched_at?->toImmutable()->userTime() }} is set aside (kept, not counted) and {{ $acting->punched_at?->toImmutable()->userTime() }} is added as {{ $acting->employee?->user?->name }}'s OUT.
+                        @elseif($actingOutcome === 'reject_report') — nothing changes.
+                        @elseif($actingOutcome === 'undo_report') — the set-aside punch counts again and the OUT it added is removed.
                         @else — attendance is not changed.
                         @endif
                     </flux:subheading>
@@ -272,7 +328,7 @@
                 @error('actingNote')<p class="text-xs text-rose-600">{{ $message }}</p>@enderror
                 <div class="flex justify-end gap-2">
                     <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
-                    <flux:button wire:click="saveAct" :variant="$actingOutcome === 'dismissed' ? 'primary' : 'danger'">{{ match ($actingOutcome) { 'undo' => 'Undo', 'confirmed' => 'Confirm proxy', default => 'Dismiss' } }}</flux:button>
+                    <flux:button wire:click="saveAct" :variant="in_array($actingOutcome, ['dismissed', 'approve_report', 'reject_report'], true) ? 'primary' : 'danger'">{{ match ($actingOutcome) { 'undo' => 'Undo', 'confirmed' => 'Confirm proxy', 'approve_report' => 'Approve', 'reject_report' => 'Reject', 'undo_report' => 'Undo approval', default => 'Dismiss' } }}</flux:button>
                 </div>
             </div>
         @endif

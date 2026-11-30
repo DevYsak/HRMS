@@ -20,6 +20,9 @@
         @if($routeAccess->allows($user, 'wfh.my'))
             <a href="{{ route('wfh.my') }}" wire:navigate class="{{ $row }}"><span class="{{ $tile }} bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-300"><flux:icon.home class="size-4" /></span> Work From Home <flux:icon.chevron-right class="{{ $chev }}" /></a>
         @endif
+        @if($user->employee)
+            <button type="button" wire:click="openCardReport" class="{{ $row }}" data-open-card-report><span class="{{ $tile }} bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300"><flux:icon.identification class="size-4" /></span> Report ID Card OUT <flux:icon.chevron-right class="{{ $chev }}" /></button>
+        @endif
         <button type="button" @click="$flux.modal('my-requests').show()" class="{{ $row }}"><span class="{{ $tile }} bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300"><flux:icon.inbox-stack class="size-4" /></span> View My Requests <flux:icon.chevron-right class="{{ $chev }}" /></button>
         @if($routeAccess->allows($user, 'help.employee-guide'))
             <a href="{{ route('help.employee-guide') }}#attendance" wire:navigate class="{{ $row }}"><span class="{{ $tile }} bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-300"><flux:icon.book-open class="size-4" /></span> Attendance Policy <flux:icon.chevron-right class="{{ $chev }}" /></a>
@@ -27,6 +30,8 @@
         <button type="button" wire:click="exportHistory" class="{{ $row }}"><span class="{{ $tile }} bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-300"><flux:icon.arrow-down-tray class="size-4" /></span> Download Attendance <flux:icon.chevron-right class="{{ $chev }}" /></button>
     </div>
 </section>
+
+@include('attendance.my.card-report')
 
 {{-- My regularisation requests (pending ones can be edited or deleted). --}}
 <flux:modal name="my-requests" class="max-w-2xl">

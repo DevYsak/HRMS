@@ -212,9 +212,35 @@ class AttendanceRegister
                 'by' => $entry->user?->name ?? 'System',
             ];
         }
+        // ID card reports by this employee, or naming them as the colleague.
+        foreach (AttendanceException::cardReports()->with(['employee.user:id,name', 'reviewer:id,name', 'relatedEmployee.user:id,name'])
+            ->where('work_date', $iso)->where(fn ($q) => $q->where('employee_id', $employee->id)->orWhere('related_employee_id', $employee->id))
+            ->orderBy('created_at')->get() as $report) {
+            $mine = $report->cardCase() === 'colleague_used_my_card';
+            $reporter = $report->employee?->user?->name ?? 'The employee';
+            $colleague = $report->relatedEmployee?->user?->name ?? 'a colleague';
+            $events[] = ['at' => $report->created_at, 'kind' => 'requested',
+                'title' => $mine
+                    ? $reporter.' reported: '.$colleague.' punched OUT with their ID card at '.$report->punched_at?->toImmutable()->userTime()
+                    : $reporter.' reported: punched OUT with '.$colleague.'\'s ID card at '.$report->punched_at?->toImmutable()->userTime(),
+                'detail' => $report->reason, 'by' => $reporter];
+            if ($report->reviewed_at) {
+                $events[] = ['at' => $report->reviewed_at, 'kind' => match ($report->status) {
+                    AttendanceException::STATUS_APPROVED => 'approved',
+                    AttendanceException::STATUS_REJECTED => 'rejected',
+                    default => 'deleted',
+                }, 'title' => match ($report->status) {
+                    AttendanceException::STATUS_APPROVED => 'ID card report approved — the punch that was not theirs is set aside',
+                    AttendanceException::STATUS_REJECTED => 'ID card report rejected',
+                    default => 'ID card report approval undone',
+                }, 'detail' => $report->review_note, 'by' => $report->reviewer?->name];
+            }
+        }
+
         // Punch exceptions HR added or undid, and suspected proxy flags with their review.
         foreach (AttendanceException::with(['creator:id,name', 'reviewer:id,name', 'relatedEmployee.user:id,name'])
-            ->where('employee_id', $employee->id)->where('work_date', $iso)->orderBy('created_at')->get() as $exception) {
+            ->where('employee_id', $employee->id)->where('work_date', $iso)->where('kind', '!=', AttendanceException::KIND_CARD_REPORT)
+            ->orderBy('created_at')->get() as $exception) {
             if ($exception->kind === AttendanceException::KIND_MISSED_PUNCH) {
                 $events[] = ['at' => $exception->created_at, 'kind' => 'exception',
                     'title' => strtoupper((string) $exception->direction).' exception added at '.$exception->punched_at?->toImmutable()->userTime().' — missed '.mb_strtolower($exception->methodLabel()),

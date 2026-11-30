@@ -176,6 +176,248 @@ class AttendanceExceptionService
             reason: $note, subjectEmployeeId: $flag->employee_id, actor: $actor);
     }
 
+    /**
+     * An employee reports an ID card OUT punched with a colleague — their IN
+     * is always their own face. Nothing changes until HR approves.
+     *
+     *  - colleague_used_my_card: the ID card OUT on my record (picked from my
+     *    card punches that day) is not mine; optionally, when I really left.
+     *  - used_colleague_card: I punched OUT at $time with a colleague's card,
+     *    so the OUT is on their record and missing from mine.
+     *
+     * @throws \DomainException
+     */
+    public function reportCardUse(User $reporter, string $date, string $case, int $colleagueId, ?int $punchId, ?string $time, ?string $actualOut, string $note): AttendanceException
+    {
+        $employee = $reporter->employee;
+        if ($employee === null) {
+            throw new \DomainException('Only an employee can report their own punches.');
+        }
+        if (! array_key_exists($case, AttendanceException::CARD_CASES)) {
+            throw new \DomainException('Choose what happened.');
+        }
+        $note = trim($note);
+        if (mb_strlen($note) < 5) {
+            throw new \DomainException('Tell HR what happened in at least 5 characters.');
+        }
+
+        $day = Carbon::parse($date)->startOfDay();
+        if ($day->gt(Carbon::today()) || $day->lt(Carbon::today()->subDays(AttendanceException::REPORT_WINDOW_DAYS))) {
+            throw new \DomainException('Report a day from the last '.AttendanceException::REPORT_WINDOW_DAYS.' days.');
+        }
+        $colleague = Employee::with('user')->find($colleagueId);
+        if ($colleague === null || $colleague->id === $employee->id || $colleague->user === null) {
+            throw new \DomainException('Choose the colleague.');
+        }
+
+        if ($case === 'colleague_used_my_card') {
+            $punch = $punchId ? AttendancePunch::where('id', $punchId)->where('employee_id', $employee->id)->where('punch_date', $day->toDateString())->first() : null;
+            if ($punch === null || ! in_array($punch->method, ProxyAttendanceDetector::CARD_METHODS, true)
+                || in_array($punch->source, ProxyAttendanceDetector::NON_DEVICE_SOURCES, true) || $punch->excluded_at !== null) {
+                throw new \DomainException('Choose the ID card punch that was not yours.');
+            }
+            $at = $punch->punched_at->copy();
+            $actualOut = $actualOut !== null && $actualOut !== '' ? Carbon::parse($day->toDateString().' '.$actualOut)->format('H:i') : null;
+            if ($actualOut !== null && Carbon::parse($day->toDateString().' '.$actualOut)->gt(Carbon::now())) {
+                throw new \DomainException('The time you left cannot be in the future.');
+            }
+        } else {
+            if ($time === null || $time === '') {
+                throw new \DomainException('Give the time you punched OUT.');
+            }
+            $at = Carbon::parse($day->toDateString().' '.$time);
+            if ($at->gt(Carbon::now())) {
+                throw new \DomainException('The time cannot be in the future.');
+            }
+            $punch = null;
+            $actualOut = null;
+        }
+
+        $open = AttendanceException::cardReports()->where('employee_id', $employee->id)->where('work_date', $day->toDateString())
+            ->where('punched_at', $at)->whereIn('status', [AttendanceException::STATUS_REQUESTED, AttendanceException::STATUS_APPROVED])->exists();
+        if ($open) {
+            throw new \DomainException('You have already reported this punch.');
+        }
+
+        $report = AttendanceException::create([
+            'employee_id' => $employee->id,
+            'work_date' => $day->toDateString(),
+            'kind' => AttendanceException::KIND_CARD_REPORT,
+            'direction' => 'out',
+            'method' => 'id_card',
+            'punched_at' => $at,
+            'related_employee_id' => $colleague->id,
+            'attendance_punch_id' => $punch?->id,
+            'evidence' => ['case' => $case, 'actual_out' => $actualOut],
+            'reason' => $note,
+            'status' => AttendanceException::STATUS_REQUESTED,
+            'created_by' => $reporter->id,
+        ]);
+
+        app(AuditService::class)->event('ATTENDANCE_CARD_USE_REPORTED', AuditService::ATTENDANCE, $report,
+            new: ['date' => $day->toDateString(), 'case' => $case, 'time' => $at->format('H:i'), 'colleague_id' => $colleague->id, 'actual_out' => $actualOut],
+            reason: $note, subjectEmployeeId: $employee->id, actor: $reporter);
+
+        return $report;
+    }
+
+    /**
+     * HR approves an employee's ID card report. The punch that is not the
+     * employee's own is set aside (excluded — never deleted) and their real
+     * OUT is added as an exception:
+     *  - colleague_used_my_card: my card punch is excluded; the time I really
+     *    left, if given, is added as my OUT;
+     *  - used_colleague_card: the colleague's ID card punch near that time is
+     *    excluded from their record, and the OUT is added to mine.
+     *
+     * @throws AuthorizationException
+     * @throws \DomainException
+     */
+    public function approveReport(User $actor, AttendanceException $report, string $note): AttendanceException
+    {
+        $this->assertOpenReport($report);
+        $this->authorize($actor, $report->employee);
+        $case = $report->cardCase();
+        if ($case === 'used_colleague_card') {
+            $this->authorize($actor, $report->relatedEmployee);
+        }
+        $note = $this->assertNote($note);
+
+        return DB::transaction(function () use ($actor, $report, $case, $note) {
+            $day = Carbon::parse($report->work_date);
+            $colleagueName = $report->relatedEmployee?->user?->name ?? 'a colleague';
+            $reporterName = $report->employee?->user?->name ?? 'the employee';
+            $exception = null;
+            $excludedId = null;
+
+            if ($case === 'colleague_used_my_card') {
+                $punch = $report->punch;
+                if ($punch !== null && $punch->excluded_at === null) {
+                    $this->exclude($punch, 'ID card OUT punched by '.$colleagueName.' (reported by '.$reporterName.')', $report);
+                    $excludedId = $punch->id;
+                }
+                $actualOut = $report->evidence['actual_out'] ?? null;
+                $exception = $actualOut
+                    ? $this->addPunch($actor, $report->employee, $day->toDateString(), 'out', $actualOut, 'id_card', 'Real OUT — '.$colleagueName.' punched with this ID card. '.$note)
+                    : null;
+                if ($exception === null) {
+                    $this->refreshDay($report->employee, $day);
+                }
+            } else {
+                $theirs = AttendancePunch::where('employee_id', $report->related_employee_id)->where('punch_date', $day->toDateString())
+                    ->whereIn('method', ProxyAttendanceDetector::CARD_METHODS)->whereNull('excluded_at')
+                    ->where(fn ($q) => $q->whereNull('source')->orWhereNotIn('source', ProxyAttendanceDetector::NON_DEVICE_SOURCES))
+                    ->whereBetween('punched_at', [$report->punched_at->copy()->subMinutes(3), $report->punched_at->copy()->addMinutes(3)])
+                    ->get()->sortBy(fn (AttendancePunch $p) => abs($p->punched_at->diffInSeconds($report->punched_at, true)))->first();
+                if ($theirs !== null) {
+                    $this->exclude($theirs, 'Punched by '.$reporterName.' with this ID card (reported by '.$reporterName.')', $report);
+                    $excludedId = $theirs->id;
+                    $this->refreshDay($report->relatedEmployee, $day);
+                }
+                $exception = $this->addPunch($actor, $report->employee, $day->toDateString(), 'out', $report->punched_at->format('H:i:s'), 'id_card',
+                    'Punched OUT with '.$colleagueName.'\'s ID card. '.$note);
+            }
+
+            $report->update(['status' => AttendanceException::STATUS_APPROVED, 'reviewed_by' => $actor->id, 'reviewed_at' => now(), 'review_note' => $note,
+                'evidence' => array_merge($report->evidence ?? [], ['exception_id' => $exception?->id, 'excluded_punch_id' => $excludedId])]);
+
+            app(AuditService::class)->event('ATTENDANCE_CARD_USE_APPROVED', AuditService::ATTENDANCE, $report,
+                new: ['case' => $case, 'excluded_punch_id' => $excludedId, 'out_exception_id' => $exception?->id],
+                reason: $note, subjectEmployeeId: $report->employee_id, actor: $actor);
+
+            return $report->fresh();
+        });
+    }
+
+    /**
+     * HR rejects an employee's ID card report. Nothing changes.
+     *
+     * @throws AuthorizationException
+     * @throws \DomainException
+     */
+    public function rejectReport(User $actor, AttendanceException $report, string $note): void
+    {
+        $this->assertOpenReport($report);
+        $this->authorize($actor, $report->employee);
+        $note = $this->assertNote($note);
+
+        $report->update(['status' => AttendanceException::STATUS_REJECTED, 'reviewed_by' => $actor->id, 'reviewed_at' => now(), 'review_note' => $note]);
+        app(AuditService::class)->event('ATTENDANCE_CARD_USE_REJECTED', AuditService::ATTENDANCE, $report,
+            reason: $note, subjectEmployeeId: $report->employee_id, actor: $actor);
+    }
+
+    /**
+     * Undo an approved ID card report: the set-aside punch counts again and
+     * the OUT it added is removed.
+     *
+     * @throws AuthorizationException
+     * @throws \DomainException
+     */
+    public function undoReport(User $actor, AttendanceException $report, string $note): void
+    {
+        if ($report->kind !== AttendanceException::KIND_CARD_REPORT || $report->status !== AttendanceException::STATUS_APPROVED) {
+            throw new \DomainException('Only an approved report can be undone.');
+        }
+        $this->authorize($actor, $report->employee);
+        $note = $this->assertNote($note);
+
+        DB::transaction(function () use ($actor, $report, $note) {
+            foreach (AttendancePunch::where('excluded_exception_id', $report->id)->with('employee')->get() as $punch) {
+                $punch->forceFill(['excluded_at' => null, 'excluded_reason' => null, 'excluded_exception_id' => null])->save();
+                if ($punch->employee) {
+                    $this->authorize($actor, $punch->employee);
+                    $this->refreshDay($punch->employee, Carbon::parse($punch->punch_date));
+                }
+            }
+            $exception = AttendanceException::find($report->evidence['exception_id'] ?? 0);
+            if ($exception !== null && $exception->status === AttendanceException::STATUS_APPLIED) {
+                $this->undo($actor, $exception, 'Report approval undone. '.$note);
+            } else {
+                $this->refreshDay($report->employee, Carbon::parse($report->work_date));
+            }
+
+            $report->update(['status' => AttendanceException::STATUS_REVERTED, 'reviewed_by' => $actor->id, 'reviewed_at' => now(), 'review_note' => $note]);
+            app(AuditService::class)->event('ATTENDANCE_CARD_USE_UNDONE', AuditService::ATTENDANCE, $report,
+                reason: $note, subjectEmployeeId: $report->employee_id, actor: $actor);
+        });
+    }
+
+    /**
+     * Set a device punch aside as not the employee's own; the punch row and
+     * its device data are kept. When it was the day's stored check-out, that
+     * stored time goes too: the calculator otherwise keeps a stored check-out
+     * as a web clock-out, and the day would still end on someone else's tap.
+     * The rebuild after it sets the day from the remaining punches.
+     */
+    private function exclude(AttendancePunch $punch, string $reason, AttendanceException $report): void
+    {
+        $punch->forceFill(['excluded_at' => now(), 'excluded_reason' => mb_substr($reason, 0, 255), 'excluded_exception_id' => $report->id])->save();
+
+        $row = Attendance::where('employee_id', $punch->employee_id)->where('date', $punch->punch_date->toDateString())->first();
+        if ($row?->check_out && $row->check_out->format('Y-m-d H:i') === $punch->punched_at->format('Y-m-d H:i')) {
+            $row->forceFill(['check_out' => null])->save();
+        }
+    }
+
+    /** @throws \DomainException */
+    private function assertOpenReport(AttendanceException $report): void
+    {
+        if ($report->kind !== AttendanceException::KIND_CARD_REPORT || $report->status !== AttendanceException::STATUS_REQUESTED) {
+            throw new \DomainException('This report has already been decided.');
+        }
+    }
+
+    /** @throws \DomainException */
+    private function assertNote(string $note): string
+    {
+        $note = trim($note);
+        if (mb_strlen($note) < 5) {
+            throw new \DomainException('Add a note of at least 5 characters.');
+        }
+
+        return $note;
+    }
+
     /** Whether $actor may add, undo or review exceptions for $employee. */
     public function allows(User $actor, ?Employee $employee): bool
     {

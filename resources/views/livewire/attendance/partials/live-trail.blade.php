@@ -18,7 +18,7 @@
                     'corrected' => 'bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/30',
                     'missed' => 'border border-dashed border-red-400 bg-red-50 text-red-700 dark:border-red-500/60 dark:bg-red-500/10 dark:text-red-300',
                     'missed_corrected' => 'border border-dashed border-violet-400 bg-violet-50 text-violet-700 dark:border-violet-500/60 dark:bg-violet-500/10 dark:text-violet-300',
-                    'superseded' => 'text-zinc-400 line-through ring-1 ring-inset ring-zinc-200 dark:ring-white/10',
+                    'superseded', 'excluded' => 'text-zinc-400 line-through ring-1 ring-inset ring-zinc-200 dark:ring-white/10',
                     default => 'border border-dashed border-zinc-300 text-zinc-400 dark:border-zinc-600',
                 };
             @endphp

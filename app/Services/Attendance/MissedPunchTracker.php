@@ -256,6 +256,7 @@ class MissedPunchTracker
                 $state = match ($event['flag'] ?? 'kept') {
                     'duplicate', 'retry' => 'duplicate',
                     'ignored' => 'ignored',
+                    'excluded' => 'excluded',
                     'superseded' => 'superseded',
                     default => $correction ? 'corrected' : 'counted',
                 };
@@ -272,6 +273,7 @@ class MissedPunchTracker
                             : 'Added by an approved regularisation',
                         'duplicate' => 'Read twice — merged into the punch next to it',
                         'superseded' => 'Replaced by the approved correction',
+                        'excluded' => $event['note'] ?? 'Excluded by HR',
                         'ignored' => $event['note'] ?? 'Ignored',
                         default => 'Counted',
                     },
@@ -305,7 +307,7 @@ class MissedPunchTracker
         $counts = array_count_values(array_column($rows, 'state'));
 
         return ['rows' => $rows, 'counts' => array_merge(array_fill_keys(
-            ['counted', 'corrected', 'missed', 'missed_corrected', 'duplicate', 'ignored', 'superseded'], 0), $counts)];
+            ['counted', 'corrected', 'missed', 'missed_corrected', 'duplicate', 'ignored', 'superseded', 'excluded'], 0), $counts)];
     }
 
     /** Missed punches in the calendar month holding $day, every day of it (to today). */

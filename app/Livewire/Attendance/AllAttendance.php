@@ -1197,6 +1197,7 @@ class AllAttendance extends Component
                 'time' => $p->punched_at->toImmutable()->userTime(),
                 'direction' => $timeline->directionOf($p),
                 'source' => $p->source,
+                'excluded' => $p->excluded_at !== null,
             ])->values()->all())->all(),
             'audit' => $audit,
             'auditCounts' => $auditCounts,
