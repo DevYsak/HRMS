@@ -5,6 +5,7 @@ namespace App\Livewire\Attendance;
 use App\Livewire\Concerns\ManagesRegularisations;
 use App\Models\Attendance;
 use App\Models\AttendanceDailySummary;
+use App\Models\AttendanceException;
 use App\Models\AttendancePunch;
 use App\Models\AttendanceRegularisation;
 use App\Models\BreakLog;
@@ -1202,6 +1203,11 @@ class AllAttendance extends Component
             'punchLog' => $this->employeePunchLog(),
             'lines' => $lines,
             'dayGroups' => $dayGroups,
+            // Suspected proxy attendance waiting for HR, per row (Punch Exceptions).
+            'proxyFlags' => $pageDates->isEmpty() ? collect() : AttendanceException::suspectedProxy()->where('status', AttendanceException::STATUS_OPEN)
+                ->whereIn('employee_id', collect($attendances->items())->pluck('employee_id')->unique()->all())
+                ->whereIn('work_date', $pageDates->all())->get(['employee_id', 'work_date', 'signal'])
+                ->groupBy(fn (AttendanceException $f) => $f->employee_id.'|'.$f->work_date->toDateString()),
             'dayHistory' => $this->dayHistory(),
             'rangeError' => $this->rangeError(),
             'showingLabel' => $showingLabel,

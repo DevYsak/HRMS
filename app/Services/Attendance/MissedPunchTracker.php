@@ -84,15 +84,21 @@ class MissedPunchTracker
 
         $punches = AttendancePunch::where('employee_id', $employee->id)
             ->whereBetween('punch_date', [$start->toDateString(), $end->toDateString()])
-            ->where('source', '!=', 'regularisation')
+            ->whereNotIn('source', ['regularisation', 'exception'])
             ->orderBy('punched_at')->get()
             ->groupBy(fn (AttendancePunch $p) => $p->punch_date->toDateString());
         $rows = Attendance::where('employee_id', $employee->id)
             ->whereBetween('date', [$start->toDateString(), $end->toDateString()])
             ->get()->keyBy(fn (Attendance $a) => $a->date->toDateString());
+        // A day HR corrected — an approved regularisation, or a punch exception
+        // for the missed punch — still shows what was missed, as resolved.
         $regularised = AttendanceRegularisation::where('employee_id', $employee->id)->where('status', 'approved')
             ->whereBetween('work_date', [$start->toDateString(), $end->toDateString()])
-            ->pluck('work_date')->map(fn ($d) => Carbon::parse($d)->toDateString())->flip();
+            ->pluck('work_date')->map(fn ($d) => Carbon::parse($d)->toDateString())
+            ->merge(AttendancePunch::where('employee_id', $employee->id)->where('source', 'exception')
+                ->whereBetween('punch_date', [$start->toDateString(), $end->toDateString()])
+                ->pluck('punch_date')->map(fn ($d) => Carbon::parse($d)->toDateString()))
+            ->unique()->flip();
 
         $missed = [];
         foreach ($punches->keys()->merge($rows->keys())->unique()->sort() as $date) {
@@ -245,7 +251,8 @@ class MissedPunchTracker
             foreach ($sorted as $i => $punch) {
                 $event = $events[$i] ?? [];
                 $direction = strtoupper((string) ($event['direction'] ?? $punch->direction ?? ''));
-                $correction = $punch->source === 'regularisation';
+                $exception = $punch->source === 'exception';
+                $correction = $punch->source === 'regularisation' || $exception;
                 $state = match ($event['flag'] ?? 'kept') {
                     'duplicate', 'retry' => 'duplicate',
                     'ignored' => 'ignored',
@@ -258,9 +265,11 @@ class MissedPunchTracker
                     'state' => $state,
                     'time' => $punch->punched_at->toImmutable()->userTime(),
                     'seconds' => $punch->punched_at->format('s'),
-                    'title' => trim(($correction ? 'Correction' : ($punch->methodEnum()?->label() ?? 'Punch')).' '.$direction),
+                    'title' => trim(($exception ? 'Exception' : ($correction ? 'Correction' : ($punch->methodEnum()?->label() ?? 'Punch'))).' '.$direction),
                     'note' => match ($state) {
-                        'corrected' => 'Added by an approved regularisation',
+                        'corrected' => $exception
+                            ? 'Added by HR for a missed '.($punch->methodEnum()?->label() ?? 'punch')
+                            : 'Added by an approved regularisation',
                         'duplicate' => 'Read twice — merged into the punch next to it',
                         'superseded' => 'Replaced by the approved correction',
                         'ignored' => $event['note'] ?? 'Ignored',
@@ -272,7 +281,8 @@ class MissedPunchTracker
             }
         }
 
-        $devicePunches = $punches->where('source', '!=', 'regularisation')->values();
+        $devicePunches = $punches->whereNotIn('source', ['regularisation', 'exception'])->values();
+        $regularised = $regularised || $punches->contains(fn (AttendancePunch $p) => $p->source === 'exception');
         foreach ($this->forDay($employee, $day, $devicePunches, $row, $regularised) as $missed) {
             $rows[] = [
                 'ts' => (int) ($missed['after_ms'] ?? 0) + 1,

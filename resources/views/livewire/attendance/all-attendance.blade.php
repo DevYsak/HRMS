@@ -488,10 +488,14 @@
                                 {{-- Status: one chip, then only the exceptions --}}
                                 <td class="py-3">
                                     <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset {{ $badge }}">{{ $statusLabel }}@if($lateMinutes > 0 && ! $offLabel)<span class="ml-1 font-medium opacity-80">· {{ $short($lateMinutes) }}</span>@endif</span>
-                                    @php $flags = ($rowAudit['missed'] ?? false) || $log->is_regularized || ($rowMode && $rowMode->value !== 'office'); @endphp
+                                    @php
+                                        $proxy = $proxyFlags->get($log->employee_id.'|'.$groupDate);
+                                        $flags = ($rowAudit['missed'] ?? false) || $log->is_regularized || ($rowMode && $rowMode->value !== 'office') || $proxy;
+                                    @endphp
                                     @if($flags)
                                         <div class="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-xs font-medium">
                                             @if($rowAudit['missed'] ?? false)<span class="text-rose-600 dark:text-rose-400" data-flag="missed_punch">{{ $missedCount > 1 ? $missedCount.' missed punches' : 'Missed punch' }}</span>@endif
+                                            @if($proxy)<a href="{{ route('attendance.punch-exceptions', ['tab' => 'proxy', 'q' => $log->employee?->employee_id, 'from' => $groupDate, 'to' => $groupDate]) }}" wire:click.stop wire:navigate class="text-rose-600 hover:underline dark:text-rose-400" data-flag="suspected_proxy" title="{{ $proxy->map->signalLabel()->implode(' · ') }}">Suspected proxy</a>@endif
                                             @if($log->is_regularized)<span class="text-blue-600 dark:text-blue-300">Regularised</span>@endif
                                             @if($rowMode && $rowMode->value !== 'office')<span class="text-sky-600 dark:text-sky-300">{{ $rowMode->shortLabel() }}</span>@endif
                                         </div>

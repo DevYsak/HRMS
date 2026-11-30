@@ -412,16 +412,16 @@ class PunchTimeline
         ];
     }
 
-    /** A punch an approved regularisation wrote. */
+    /** A punch an approved regularisation wrote, or a punch exception HR added for a missed punch. */
     protected function isCorrection(AttendancePunch $p): bool
     {
-        return $p->source === 'regularisation';
+        return in_array($p->source, ['regularisation', 'exception'], true);
     }
 
-    /** A punch the system wrote (correction, retired auto punch-out, web clock) rather than a device read. */
+    /** A punch the system wrote (correction, exception, retired auto punch-out, web clock) rather than a device read. */
     protected function isSystemPunch(AttendancePunch $p): bool
     {
-        return in_array($p->source, ['regularisation', 'system_auto', 'web'], true);
+        return in_array($p->source, ['regularisation', 'exception', 'system_auto', 'web'], true);
     }
 
     /** The device sent an explicit IN/OUT that the method rule overrode. */
@@ -449,11 +449,12 @@ class PunchTimeline
      */
     protected function effectiveDirection(AttendancePunch $p): ?string
     {
-        // Punches the system wrote itself (an approved regularisation, the auto
-        // punch-out, a web clock) carry the direction they were written with.
-        // The method map is for device reads only: a regularised IN recorded
-        // with method "id_card" must not be read as a Card OUT.
-        if (in_array($p->source, ['regularisation', 'system_auto', 'web'], true) && in_array($p->direction, ['in', 'out'], true)) {
+        // Punches the system wrote itself (an approved regularisation, a punch
+        // exception, the auto punch-out, a web clock) carry the direction they
+        // were written with. The method map is for device reads only: a
+        // regularised IN recorded with method "id_card" must not be read as a
+        // Card OUT.
+        if (in_array($p->source, ['regularisation', 'exception', 'system_auto', 'web'], true) && in_array($p->direction, ['in', 'out'], true)) {
             return $p->direction;
         }
 

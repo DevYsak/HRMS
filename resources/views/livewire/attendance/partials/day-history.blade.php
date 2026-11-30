@@ -42,6 +42,8 @@
         'rejected' => ['x-circle', 'bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300'],
         'deleted' => ['trash', 'bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300'],
         'edited', 'corrected' => ['pencil', 'bg-sky-100 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300'],
+        'exception' => ['finger-print', 'bg-violet-100 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300'],
+        'proxy' => ['shield-exclamation', 'bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300'],
         default => ['cog-6-tooth', 'bg-zinc-100 text-zinc-500 dark:bg-white/10 dark:text-zinc-300'],
     };
     $requestTone = ['approved' => 'green', 'rejected' => 'red', 'pending' => 'amber', 'deleted' => 'zinc'];
@@ -201,6 +203,9 @@
                             @php
                                 $isCounted = $node['state'] === 'counted';
                                 [$stateLabel, $stateChip, $stateDot] = $trailState[$node['state']] ?? [null, '', 'bg-emerald-500'];
+                                if (str_starts_with($node['title'], 'Exception')) {
+                                    $stateLabel = 'Added by HR';
+                                }
                                 $isMissed = in_array($node['state'], ['missed', 'missed_corrected'], true);
                             @endphp
                             <li class="flex items-start gap-3 text-[13px]" data-history-punch="{{ $node['state'] }}" @if($isCounted) x-show="all" x-cloak @endif
@@ -319,6 +324,10 @@
             <button type="button" @click="$wire.closeDayHistory(); $wire.openEmployeeDrawer({{ $person->id }})" class="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[13px] font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-white/5"><flux:icon.identification class="size-4" /> Employee 360°</button>
             <button type="button" @click="$wire.closeDayHistory(); $wire.set('filterEmployee', '{{ $person->id }}')" class="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[13px] font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-white/5"><flux:icon.list-bullet class="size-4" /> Punch log</button>
             @if($canCorrect)
+                @if(auth()->user()->hasPermission('manage_attendance'))
+                    <a href="{{ route('attendance.punch-exceptions', ['add' => 1, 'employee' => $person->id, 'date' => $h['date']]) }}" wire:navigate data-history-add-exception
+                       class="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[13px] font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-white/5"><flux:icon.finger-print class="size-4" /> Add IN / OUT exception</a>
+                @endif
                 <button type="button" wire:click="openMarkModal({{ $person->id }}, '{{ $h['date'] }}')" data-history-correct class="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-4 py-2 text-[13px] font-semibold text-white shadow-sm transition hover:bg-orange-600"><flux:icon.pencil-square class="size-4" /> Correct this day</button>
             @endif
         </div>

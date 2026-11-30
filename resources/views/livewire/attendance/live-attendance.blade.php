@@ -29,6 +29,7 @@
         'BREAK' => 'bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300',
         'AUTO CHECKOUT' => 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400',
         'REGULARISED' => 'bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300',
+        'EXCEPTION' => 'bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300',
     ];
     $statusTone = fn (string $s): string => match (true) {
         $s === 'Late' => 'text-amber-600 dark:text-amber-400',
@@ -36,7 +37,7 @@
         $s === 'On Break', $s === 'Break time' => 'text-sky-600 dark:text-sky-400',
         $s === 'Stepped out' => 'text-orange-600 dark:text-orange-400',
         $s === 'Auto Checkout' => 'text-amber-600 dark:text-amber-400',
-        str_starts_with($s, 'Regularised') => 'text-violet-600 dark:text-violet-300',
+        str_starts_with($s, 'Regularised'), str_starts_with($s, 'Exception') => 'text-violet-600 dark:text-violet-300',
         default => 'text-zinc-600 dark:text-zinc-300',
     };
     $tabIcons = ['live' => 'signal', 'activity' => 'bolt', 'day' => 'calendar-days', 'employee' => 'user-circle', 'audit' => 'document-magnifying-glass'];

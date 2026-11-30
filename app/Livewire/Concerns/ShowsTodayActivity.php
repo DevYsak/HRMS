@@ -229,9 +229,11 @@ trait ShowsTodayActivity
             }
 
             $isIn = ($node['dir'] ?? '') === 'IN';
-            $isReg = ($node['source'] ?? '') === 'regularisation';
+            $isException = ($node['source'] ?? '') === 'exception';
+            $isReg = ($node['source'] ?? '') === 'regularisation' || $isException;
             $method = $node['method'] ?? null;
             $sourceLabel = match (true) {
+                $isException => 'HR exception (missed punch)',
                 $isReg => 'Regularisation',
                 ($node['source'] ?? '') === 'web' => 'Web punch',
                 $method === 'face' => 'Biometric Face',
@@ -248,7 +250,7 @@ trait ShowsTodayActivity
 
             $kind = $isReg ? 'regularised' : ($isIn ? 'in' : 'out');
             $details = [
-                'Event' => $isReg ? 'Regularised '.($isIn ? 'IN' : 'OUT') : ($method === 'face' ? 'Face Recognition' : ($methodTitle === 'ID Card' ? 'ID Card' : $methodTitle.' punch')),
+                'Event' => $isException ? 'Exception '.($isIn ? 'IN' : 'OUT') : ($isReg ? 'Regularised '.($isIn ? 'IN' : 'OUT') : ($method === 'face' ? 'Face Recognition' : ($methodTitle === 'ID Card' ? 'ID Card' : $methodTitle.' punch'))),
                 'Time' => $fmt((int) $node['ts_ms'], 'h:i:s A'),
                 'Effective event' => $isIn ? 'IN' : 'OUT',
                 'Source' => $sourceLabel,
@@ -256,7 +258,9 @@ trait ShowsTodayActivity
             if (! $isReg && ! empty($node['device'])) {
                 $details['Device'] = (string) $node['device'];
             }
-            if ($isReg) {
+            if ($isException) {
+                $details['Note'] = 'Added by HR for a missed '.($method === 'face' ? 'face recognition' : 'ID card').' punch';
+            } elseif ($isReg) {
                 $details['Note'] = 'Manually corrected attendance entry';
                 if ($regularisation?->reviewer) {
                     $details['Approved by'] = $regularisation->reviewer->name;
@@ -270,8 +274,8 @@ trait ShowsTodayActivity
                 'ts' => (int) $node['ts_ms'],
                 'kind' => $kind,
                 'time' => $fmt((int) $node['ts_ms'], 'h:i A'),
-                'title' => $isReg ? 'Regularised '.($isIn ? 'IN' : 'OUT') : $methodTitle.' '.($isIn ? 'IN' : 'OUT'),
-                'badge' => $isReg ? 'REG' : ($isIn ? 'IN' : 'OUT'),
+                'title' => $isException ? 'Exception '.($isIn ? 'IN' : 'OUT') : ($isReg ? 'Regularised '.($isIn ? 'IN' : 'OUT') : $methodTitle.' '.($isIn ? 'IN' : 'OUT')),
+                'badge' => $isException ? 'EXC' : ($isReg ? 'REG' : ($isIn ? 'IN' : 'OUT')),
                 'details' => $details,
             ];
             if ($isIn && $firstInIndex === null) {

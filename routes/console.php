@@ -206,6 +206,14 @@ Schedule::command('attendance:missed-punches')
     ->withoutOverlapping()
     ->runInBackground();
 
+// Suspected proxy attendance (someone else's ID card or face): flagged for HR
+// review from the device punches, behind the engine sync, over yesterday and
+// today. Read-only for attendance; each finding is raised once.
+Schedule::command('attendance:detect-proxy')
+    ->cron('20 7-23 * * *')
+    ->withoutOverlapping()
+    ->runInBackground();
+
 // Nightly catch-up: re-sync the last 14 days so short engine/network outages
 // or late corrections self-heal without a manual backfill → 23:50 IST
 Schedule::command('attendance:sync-engine --days=14 --resilient')

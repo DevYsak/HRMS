@@ -13,6 +13,7 @@
     $label = fn (?string $direction) => $direction === null ? '?' : strtoupper($direction);
     $note = fn (?string $source) => match ($source) {
         'regularisation' => 'Regularised',
+        'exception' => 'Exception added by HR',
         'system_auto' => 'Automatic punch-out',
         'web', 'mobile' => 'Web / mobile',
         'manual' => 'Marked by HR',

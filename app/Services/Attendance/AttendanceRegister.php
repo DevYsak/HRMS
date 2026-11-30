@@ -3,6 +3,7 @@
 namespace App\Services\Attendance;
 
 use App\Models\Attendance;
+use App\Models\AttendanceException;
 use App\Models\AttendancePunch;
 use App\Models\AttendanceRegularisation;
 use App\Models\AuditLog;
@@ -211,6 +212,31 @@ class AttendanceRegister
                 'by' => $entry->user?->name ?? 'System',
             ];
         }
+        // Punch exceptions HR added or undid, and suspected proxy flags with their review.
+        foreach (AttendanceException::with(['creator:id,name', 'reviewer:id,name', 'relatedEmployee.user:id,name'])
+            ->where('employee_id', $employee->id)->where('work_date', $iso)->orderBy('created_at')->get() as $exception) {
+            if ($exception->kind === AttendanceException::KIND_MISSED_PUNCH) {
+                $events[] = ['at' => $exception->created_at, 'kind' => 'exception',
+                    'title' => strtoupper((string) $exception->direction).' exception added at '.$exception->punched_at?->toImmutable()->userTime().' — missed '.mb_strtolower($exception->methodLabel()),
+                    'detail' => $exception->reason, 'by' => $exception->creator?->name];
+                if ($exception->status === AttendanceException::STATUS_REVERTED) {
+                    $events[] = ['at' => $exception->reviewed_at, 'kind' => 'deleted', 'title' => 'Exception undone',
+                        'detail' => $exception->review_note, 'by' => $exception->reviewer?->name];
+                }
+
+                continue;
+            }
+            $events[] = ['at' => $exception->created_at, 'kind' => 'proxy',
+                'title' => 'Suspected proxy: '.mb_strtolower($exception->signalLabel())
+                    .($exception->relatedEmployee ? ' (with '.($exception->relatedEmployee->user?->name ?? 'another employee').')' : ''),
+                'detail' => $exception->evidence['note'] ?? null, 'by' => 'System'];
+            if ($exception->reviewed_at) {
+                $events[] = ['at' => $exception->reviewed_at, 'kind' => $exception->status === AttendanceException::STATUS_CONFIRMED ? 'rejected' : 'approved',
+                    'title' => $exception->status === AttendanceException::STATUS_CONFIRMED ? 'Proxy confirmed' : 'Proxy flag dismissed',
+                    'detail' => $exception->review_note, 'by' => $exception->reviewer?->name];
+            }
+        }
+
         usort($events, fn (array $a, array $b) => ($a['at']?->getTimestamp() ?? 0) <=> ($b['at']?->getTimestamp() ?? 0));
 
         $corrections = [];

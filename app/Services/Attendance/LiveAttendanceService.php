@@ -502,6 +502,7 @@ class LiveAttendanceService
 
                 [$event, $status] = match (true) {
                     $isReg => ['REGULARISED', 'Regularised '.$node['dir']],
+                    ($node['source'] ?? '') === 'exception' => ['EXCEPTION', 'Exception '.$node['dir']],
                     $node['dir'] === 'IN' && $i === 0 => ['IN', $day->isLate ? 'Late' : 'On Time'],
                     $node['dir'] === 'IN' && $afterOut => ['IN', $returnBreak ? 'Back from break' : 'Back'],
                     $node['dir'] === 'IN' => ['IN', 'Working'],

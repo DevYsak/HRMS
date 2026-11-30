@@ -289,6 +289,22 @@ class AttendanceDayRebuilder
     }
 
     /**
+     * Rebuild a day after HR / an admin added or undid a punch exception (a
+     * missed Face IN or ID card OUT): the same examine/apply as every sync,
+     * as an HR decision, creating the day's row when the missed punch was
+     * its only IN.
+     *
+     * @return array<string, mixed> the examined row, with `attendance` refreshed
+     */
+    public function rebuildForException(Employee $employee, CarbonInterface $day): array
+    {
+        $row = $this->examine($employee, $day, allowCreate: true, hrDecision: true);
+        $row['attendance'] = $this->apply($employee, $row, 'update');
+
+        return $row;
+    }
+
+    /**
      * Remove an attendance row nothing real supports, and the made-up summary
      * figures with it. Raw punches and logs are never touched. Overtime that
      * was derived from the invented hours is recalculated (to zero) unless it

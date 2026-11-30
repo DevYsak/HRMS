@@ -24,6 +24,7 @@ use App\Livewire\Attendance\CommandCenter;
 use App\Livewire\Attendance\ExecutiveAttendance;
 use App\Livewire\Attendance\LiveAttendance;
 use App\Livewire\Attendance\MissedPunchAllowance;
+use App\Livewire\Attendance\PunchExceptions;
 use App\Livewire\Attendance\TeamAttendance;
 use App\Livewire\AuditLogViewer;
 use App\Livewire\Dashboard;
@@ -335,6 +336,8 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/reports', AttendanceReports::class)->name('reports');
         // Missed Punches — weekly allowance, flags and HR review; manage_attendance, checked in the page.
         Route::get('/missed-punches', MissedPunchAllowance::class)->name('missed-punches');
+        // Punch Exceptions — IN / OUT for a missed face or ID card punch, and suspected proxy; manage_attendance, checked in the page.
+        Route::get('/punch-exceptions', PunchExceptions::class)->name('punch-exceptions');
         Route::middleware('role:approve-leave')->group(function () {
             Route::get('/team', TeamAttendance::class)->name('team');
             Route::get('/employees', AllAttendance::class)->name('employees');
