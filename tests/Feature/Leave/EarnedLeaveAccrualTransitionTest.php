@@ -256,8 +256,11 @@ test('HR sets Monthly Accrual Starts From on the employee leave page', function 
 test('leave:verify reports accruals before the start date, outside the eligible period, under a malformed key, or above 12', function () {
     app(Transitions::class)->set($this->mayuresh, '2026-11-01', 'Monthly accrual from November', $this->hr);
     $balance = LeaveBalance::where('employee_id', $this->mayuresh->id)->where('leave_type_id', $this->earned->id)->sole();
+    // credited_on from the test clock (15 Nov): without it the check falls back to
+    // created_at, which MySQL stamps with the real date, so the result would
+    // depend on the day the suite runs.
     $credit = fn (string $month, string $key, string $effective) => app(LeaveLedgerService::class)->credit($balance->fresh(), LeaveLedgerEntry::TYPE_ACCRUAL, 1,
-        Carbon::parse($effective), $key, ['meta' => ['month' => $month]]);
+        Carbon::parse($effective), $key, ['meta' => ['month' => $month, 'credited_on' => now()->toDateString()]]);
     $y = $this->year->id;
     $e = $this->mayuresh->id;
 
