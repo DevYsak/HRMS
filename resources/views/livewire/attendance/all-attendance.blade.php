@@ -468,11 +468,18 @@
                                 </td>
 
                                 {{-- Breaks --}}
-                                <td class="py-3" data-break-cell>
-                                    @php $breaks = (int) ($rowAudit['breaks'] ?? 0); @endphp
-                                    @if($breaks > 0 || ($line['break_minutes'] ?? 0) > 0)
-                                        <div class="font-semibold tabular-nums {{ ($line['excess_break'] ?? false) ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-900 dark:text-white' }}">{{ $short($line['break_minutes'] ?? (int) ($log->break_minutes ?? 0)) }}</div>
-                                        <div class="text-xs {{ $breaks >= 2 ? 'text-violet-600 dark:text-violet-300' : 'text-zinc-500 dark:text-zinc-400' }}">{{ $breaks }} {{ \Illuminate\Support\Str::plural('break', $breaks) }}</div>
+                                <td class="py-3" data-break-cell @if($line['break_window'] ?? null) title="Break time {{ $line['break_window'] }}" @endif>
+                                    @php
+                                        $breaks = (int) ($rowAudit['breaks'] ?? 0);
+                                        $breakMin = $line['break_minutes'] ?? (int) ($log->break_minutes ?? 0);
+                                        $awayMin = (int) ($line['away_minutes'] ?? 0);
+                                    @endphp
+                                    @if($breaks > 0 || $breakMin > 0 || $awayMin > 0)
+                                        <div class="font-semibold tabular-nums {{ ($line['excess_break'] ?? false) ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-900 dark:text-white' }}">{{ $breakMin > 0 ? $short($breakMin) : '—' }}</div>
+                                        <div class="text-xs text-zinc-500 dark:text-zinc-400">
+                                            @if($awayMin > 0)<span class="text-rose-600 dark:text-rose-400" data-away-minutes>{{ $short($awayMin) }} away</span>@if($breaks >= 2) · @endif @endif
+                                            @if($breaks >= 2 || $awayMin === 0)<span class="{{ $breaks >= 2 ? 'text-violet-600 dark:text-violet-300' : '' }}">out {{ $breaks }}×</span>@endif
+                                        </div>
                                     @else
                                         <span class="text-zinc-300 dark:text-zinc-600">—</span>
                                     @endif

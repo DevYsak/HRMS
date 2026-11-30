@@ -72,7 +72,7 @@ test('a row counts the day\'s punches and lists every one on hover, with breaks 
         ->and(substr_count($row, 'data-punch="in"') + substr_count($row, 'data-punch="out"'))->toBe(6)   // every punch in the hover list
         ->and($row)->toContain('IN 10:57 AM')->and($row)->toContain('OUT 05:00 PM')
         ->and($row)->toContain('data-punch-timeline-full')
-        ->and($row)->toContain('2 breaks')
+        ->and($row)->toContain('out 2×')
         ->and($row)->toContain('· 22m');                                // Late · 22m, said once in Status
 });
 

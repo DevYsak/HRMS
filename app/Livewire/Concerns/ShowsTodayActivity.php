@@ -160,6 +160,11 @@ trait ShowsTodayActivity
             'hm' => $hm,
             'workedMin' => $workedMin,
             'breakMin' => $breakMin,
+            // Time out before or after the shift's break time — not a break.
+            'awayMin' => (int) ($todayCalc['away_minutes'] ?? 0),
+            'breakWindow' => $shift?->break_start_time && (int) ($shift->break_duration ?? 0) > 0
+                ? Carbon::parse($shift->break_start_time)->toImmutable()->userTime().' – '.Carbon::parse($shift->break_start_time)->addMinutes((int) $shift->break_duration)->toImmutable()->userTime()
+                : null,
             'stdHours' => $stdHours,
             'targetMin' => (int) round($stdHours * 60),
             'breakAllowance' => (int) ($shift->break_duration ?? 0),

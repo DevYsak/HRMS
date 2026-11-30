@@ -106,7 +106,7 @@
                                 <span class="text-zinc-300 dark:text-zinc-600">—</span>
                             @endif
                         </td>
-                        <td @class(['whitespace-nowrap px-3 py-3 tabular-nums', 'font-semibold text-red-600' => $l['excess_break']])>{{ $l['present'] ? $short($l['break_minutes']) : '—' }}</td>
+                        <td @class(['whitespace-nowrap px-3 py-3 tabular-nums', 'font-semibold text-red-600' => $l['excess_break']])>{{ $l['present'] ? $short($l['break_minutes']) : '—' }}@if(($l['away_minutes'] ?? 0) > 0)<div class="text-xs font-normal text-red-600">{{ $short($l['away_minutes']) }} away</div>@endif</td>
                         <td class="px-4 py-3">@include('livewire.attendance.partials.live-trail', ['trail' => $l['trail']])</td>
                     </tr>
                 @endforeach

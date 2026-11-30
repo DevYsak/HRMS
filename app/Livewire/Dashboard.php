@@ -193,6 +193,13 @@ class Dashboard extends Component
             return;
         }
 
+        // A break starts at the shift's break time, not before.
+        if ($closed = app(AttendanceService::class)->breakClosedReason($attendance)) {
+            \Flux::toast($closed, variant: 'warning');
+
+            return;
+        }
+
         if (app(AttendanceService::class)->startBreak($attendance)) {
             \Flux::toast('Break started.');
         }

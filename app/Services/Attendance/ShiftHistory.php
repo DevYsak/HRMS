@@ -33,7 +33,7 @@ use Illuminate\Support\Carbon;
 class ShiftHistory
 {
     /** The shift fields that decide late, overtime and expected hours. */
-    public const TIMING_FIELDS = ['name', 'start_time', 'end_time', 'grace_minutes', 'standard_hours', 'ot_threshold_hours', 'break_duration'];
+    public const TIMING_FIELDS = ['name', 'start_time', 'end_time', 'grace_minutes', 'standard_hours', 'ot_threshold_hours', 'break_duration', 'break_start_time'];
 
     /** Shift timing edits are in the audit log from this day. */
     public const TIMING_AUDIT_FROM = '2026-10-06';

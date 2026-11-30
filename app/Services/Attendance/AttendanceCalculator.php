@@ -115,7 +115,10 @@ class AttendanceCalculator
         $dayType = $this->workingDays->classify($employee, $day);
         $shift = $this->shifts->resolve($employee, $day);
 
-        [$firstIn, $lastOut, $breakMinutes, $source] = $this->timing($employee, $day, $attendance, $punches, $now, $shift);
+        $timing = $this->timing($employee, $day, $attendance, $punches, $now, $shift);
+        [$firstIn, $lastOut, $breakMinutes, $source] = $timing;
+        // Time out before or after the shift's break window (0 without one).
+        $awayMinutes = (int) ($timing[4] ?? 0);
 
         $missingCheckout = $firstIn !== null && $lastOut === null && $now->greaterThan($this->missingCheckoutDeadline($day, $shift));
         // Still inside: open session, started, and not past the cutoff
@@ -148,7 +151,8 @@ class AttendanceCalculator
             live: $live,
             workedMinutes: $worked,
             breakMinutes: $breakMinutes,
-            excessBreak: $breakMinutes > self::EXCESS_BREAK_MINUTES,
+            // Excess is about all the time out (break + away), as before break windows.
+            excessBreak: $breakMinutes + $awayMinutes > self::EXCESS_BREAK_MINUTES,
             isLate: $isLate,
             lateMinutes: $lateMinutes,
             expectedMinutes: $expected,
@@ -160,6 +164,7 @@ class AttendanceCalculator
             source: $source,
             status: $this->status($dayType, $day, $now, $shift, $firstIn, $lastOut, $isLate, $missingCheckout),
             shift: $shift,
+            awayMinutes: $awayMinutes,
         );
     }
 
@@ -180,9 +185,10 @@ class AttendanceCalculator
     }
 
     /**
-     * First-in, final-out and informational break minutes for the day.
+     * First-in, final-out and informational break minutes for the day, and
+     * from punches the time away outside the shift's break window.
      *
-     * @return array{0: ?Carbon, 1: ?Carbon, 2: int, 3: string}
+     * @return array{0: ?Carbon, 1: ?Carbon, 2: int, 3: string, 4?: int}
      */
     private function timing(Employee $employee, Carbon $day, ?Attendance $attendance, ?Collection $punches, Carbon $now, ?ResolvedShift $shift = null): array
     {
@@ -224,10 +230,10 @@ class AttendanceCalculator
                 // A genuine OUT in the timeline always wins over it.
                 if ($lastOut === null && $attendance?->isSystemAutoCheckout() && ! $corrected
                     && Carbon::parse($attendance->check_out)->greaterThan($firstIn)) {
-                    return [$firstIn, Carbon::parse($attendance->check_out), (int) $t['break_minutes'], self::SOURCE_AUTO_CHECKOUT];
+                    return [$firstIn, Carbon::parse($attendance->check_out), (int) $t['break_minutes'], self::SOURCE_AUTO_CHECKOUT, (int) ($t['away_minutes'] ?? 0)];
                 }
 
-                return [$firstIn, $lastOut, (int) $t['break_minutes'], $correctionPunches ? 'regularised' : 'punches'];
+                return [$firstIn, $lastOut, (int) $t['break_minutes'], $correctionPunches ? 'regularised' : 'punches', (int) ($t['away_minutes'] ?? 0)];
             }
         }
 

@@ -49,7 +49,9 @@
     $tiles = [
         ['First in', $hl['first_in'] ?? '—', $hl['late'] ? 'Late by '.$short($hl['late_minutes']) : null, 'text-amber-700 dark:text-amber-400'],
         ['Last out', $lastOutText, $hl['auto_checkout'] ? 'Auto check-out' : ($hl['missing_checkout'] ? 'Missing' : null), 'text-rose-600 dark:text-rose-400'],
-        ['Breaks', $hl['present'] ? $short($hl['break_minutes']) : '—', $hl['break_count'] ? $hl['break_count'].' '.\Illuminate\Support\Str::plural('break', $hl['break_count']).($hl['excess_break'] ? ' · too long' : '') : null, $hl['excess_break'] ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-500 dark:text-zinc-400'],
+        ['Break', $hl['present'] && $hl['break_minutes'] > 0 ? $short($hl['break_minutes']) : '—',
+            $hl['away_minutes'] > 0 ? $short($hl['away_minutes']).' away outside the break time' : ($hl['break_window'] ? 'Break time '.$hl['break_window'] : ($hl['break_count'] ? 'out '.$hl['break_count'].'×' : null)),
+            $hl['away_minutes'] > 0 || $hl['excess_break'] ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-500 dark:text-zinc-400'],
         ['Overtime', $hl['ot_minutes'] > 0 ? $short($hl['ot_minutes']) : '—', $hl['ot_minutes'] > 0 ? 'Approved' : null, 'text-zinc-500 dark:text-zinc-400'],
     ];
     $card = 'rounded-2xl border border-orange-100/80 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-zinc-900';
@@ -166,7 +168,16 @@
                                 @endif
                             </li>
                             @if(($session['break_after'] ?? 0) > 0)
-                                <li class="ml-5 border-l-2 border-dashed border-zinc-200 py-0.5 pl-6 text-xs text-zinc-500 dark:border-white/10 dark:text-zinc-400">Out {{ $session['break_after_label'] }}</li>
+                                @php
+                                    $gapBreak = (int) ($session['break_after_break'] ?? $session['break_after']);
+                                    $gapAway = (int) ($session['break_after_away'] ?? 0);
+                                @endphp
+                                <li class="ml-5 border-l-2 border-dashed border-zinc-200 py-0.5 pl-6 text-xs text-zinc-500 dark:border-white/10 dark:text-zinc-400" data-history-gap>
+                                    @if($gapAway === 0)Break {{ $short($gapBreak) }}
+                                    @elseif($gapBreak === 0)<span class="text-rose-600 dark:text-rose-400">Away {{ $short($gapAway) }}</span>
+                                    @else<span class="text-rose-600 dark:text-rose-400">Away {{ $short($gapAway) }}</span> · break {{ $short($gapBreak) }}
+                                    @endif
+                                </li>
                             @endif
                         @endforeach
                     </ol>

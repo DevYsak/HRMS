@@ -535,6 +535,9 @@ class AttendanceRegister
             'expected_minutes' => $day->expectedMinutes,
             'progress' => LiveAttendanceService::progressTone($day->workedMinutes, $day->expectedMinutes),
             'break_minutes' => $day->breakMinutes,
+            'away_minutes' => $day->awayMinutes,
+            'break_window' => $day->shift?->hasBreakWindow()
+                ? app(DateDisplay::class)->time($day->shift->breakStart).' – '.app(DateDisplay::class)->time($day->shift->breakEnd) : null,
             'excess_break' => $day->excessBreak,
             'missing_checkout' => $day->missingCheckout,
             'auto_checkout' => $auto,
@@ -673,8 +676,10 @@ class AttendanceRegister
                 'detail' => 'No OUT punch — the nightly auto check-out closed the day at the shift end', 'resolved' => false];
         }
         if ($line['excess_break']) {
-            $items[] = $base + ['type' => 'long_break', 'order' => 4, 'title' => 'Away '.$hm($line['break_minutes']).' in breaks',
-                'detail' => 'More than '.AttendanceCalculator::EXCESS_BREAK_MINUTES.' minutes out between punches', 'resolved' => false];
+            $out = $line['break_minutes'] + $line['away_minutes'];
+            $items[] = $base + ['type' => 'long_break', 'order' => 4, 'title' => 'Out '.$hm($out).' in the day',
+                'detail' => ($line['away_minutes'] > 0 ? $hm($line['break_minutes']).' break + '.$hm($line['away_minutes']).' away outside the break time · ' : '')
+                    .'more than '.AttendanceCalculator::EXCESS_BREAK_MINUTES.' minutes out between punches', 'resolved' => false];
         }
         if ($line['key'] === 'absent') {
             $items[] = $base + ['type' => 'absent', 'order' => 0, 'title' => 'Absent', 'detail' => 'A working day with no punch and no leave', 'resolved' => false];

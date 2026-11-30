@@ -25,6 +25,7 @@ class ShiftSyncResource extends JsonResource
             'end_time' => $this->end_time,
             'grace_minutes' => $this->grace_minutes,
             'break_minutes' => $this->break_duration,
+            'break_start_time' => $this->break_start_time,
             'standard_hours' => $this->standard_hours,
             'ot_threshold_hours' => $this->ot_threshold_hours,
             'description' => $this->description,

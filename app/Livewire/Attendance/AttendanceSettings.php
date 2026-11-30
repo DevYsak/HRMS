@@ -42,6 +42,12 @@ class AttendanceSettings extends Component
 
     public float $shiftStandardHours = 9.0;
 
+    /** When the shift's break starts (H:i), or '' for no scheduled break. */
+    public string $shiftBreakStart = '';
+
+    /** How long the break is, in minutes. */
+    public int $shiftBreakMinutes = 60;
+
     public string $shiftDescription = '';
 
     public ?int $editingShiftId = null;
@@ -175,9 +181,11 @@ class AttendanceSettings extends Component
 
     public function openNewShift(): void
     {
-        $this->reset(['shiftName', 'shiftStart', 'shiftEnd', 'shiftDescription', 'editingShiftId']);
+        $this->reset(['shiftName', 'shiftStart', 'shiftEnd', 'shiftDescription', 'editingShiftId', 'shiftBreakStart']);
         $this->shiftGrace = 5;
         $this->shiftStandardHours = 9.0;
+        $this->shiftBreakMinutes = 60;
+        $this->resetErrorBag();
         $this->showShiftModal = true;
     }
 
@@ -191,7 +199,10 @@ class AttendanceSettings extends Component
         $this->shiftEnd = substr($shift->end_time, 0, 5);
         $this->shiftGrace = $shift->grace_minutes;
         $this->shiftStandardHours = (float) $shift->standard_hours;
+        $this->shiftBreakStart = $shift->break_start_time ? substr((string) $shift->break_start_time, 0, 5) : '';
+        $this->shiftBreakMinutes = (int) ($shift->break_duration ?? 60);
         $this->shiftDescription = $shift->description ?? '';
+        $this->resetErrorBag();
         $this->showShiftModal = true;
     }
 
@@ -205,7 +216,27 @@ class AttendanceSettings extends Component
             'shiftEnd' => 'required|date_format:H:i',
             'shiftGrace' => 'required|integer|min:0|max:60',
             'shiftStandardHours' => 'required|numeric|min:1|max:24',
+            'shiftBreakStart' => 'nullable|date_format:H:i',
+            'shiftBreakMinutes' => 'required|integer|min:0|max:240',
         ]);
+
+        // The break must sit inside the shift (an overnight shift wraps past midnight).
+        if ($this->shiftBreakStart !== '') {
+            $toMinutes = fn (string $hm): int => (int) substr($hm, 0, 2) * 60 + (int) substr($hm, 3, 2);
+            [$start, $end, $break] = [$toMinutes($this->shiftStart), $toMinutes($this->shiftEnd), $toMinutes($this->shiftBreakStart)];
+            $end = $end <= $start ? $end + 1440 : $end;
+            $break = $break < $start ? $break + 1440 : $break;
+            if ($break + $this->shiftBreakMinutes > $end) {
+                $this->addError('shiftBreakStart', 'The break must fall between the shift start and end.');
+
+                return;
+            }
+            if ($this->shiftBreakMinutes === 0) {
+                $this->addError('shiftBreakMinutes', 'Give the break a length, or clear the break time.');
+
+                return;
+            }
+        }
 
         $data = [
             'name' => $this->shiftName,
@@ -214,6 +245,8 @@ class AttendanceSettings extends Component
             'grace_minutes' => $this->shiftGrace,
             'standard_hours' => $this->shiftStandardHours,
             'ot_threshold_hours' => $this->shiftStandardHours,
+            'break_duration' => $this->shiftBreakMinutes,
+            'break_start_time' => $this->shiftBreakStart !== '' ? $this->shiftBreakStart.':00' : null,
             'description' => $this->shiftDescription ?: null,
         ];
 
@@ -226,9 +259,10 @@ class AttendanceSettings extends Component
         }
 
         $this->showShiftModal = false;
-        $this->reset(['shiftName', 'shiftStart', 'shiftEnd', 'shiftDescription', 'editingShiftId']);
+        $this->reset(['shiftName', 'shiftStart', 'shiftEnd', 'shiftDescription', 'editingShiftId', 'shiftBreakStart']);
         $this->shiftGrace = 5;
         $this->shiftStandardHours = 9.0;
+        $this->shiftBreakMinutes = 60;
         $this->loadShifts();
     }
 

@@ -17,6 +17,7 @@ class ShiftSetting extends Model
         'start_time',
         'end_time',
         'break_duration',
+        'break_start_time',
         'grace_minutes',
         'standard_hours',
         'ot_threshold_hours',

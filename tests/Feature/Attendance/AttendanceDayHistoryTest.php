@@ -39,27 +39,27 @@ beforeEach(function () {
     $this->sales = Department::factory()->create(['name' => 'Sales']);
     $this->ops = Department::factory()->create(['name' => 'Operations']);
     $this->hr = User::factory()->create(['role' => UserRole::HrAdmin, 'name' => 'Hana HR']);
-    $this->pratish = dhEmployee('PRATISH KAVADE', 'CNS042', $this->sales);
-    $this->kajal = dhEmployee('KAJAL KAHAR', 'CNS053', $this->sales);
-    $this->saad = dhEmployee('SAAD MULLA', 'CNS040', $this->ops);
+    $this->pratish = dayHistEmployee('PRATISH KAVADE', 'CNS042', $this->sales);
+    $this->kajal = dayHistEmployee('KAJAL KAHAR', 'CNS053', $this->sales);
+    $this->saad = dayHistEmployee('SAAD MULLA', 'CNS040', $this->ops);
 
     // Pratish, Monday: late, three sessions with two breaks.
-    dhDay($this->pratish, '2026-11-02', [['10:57', 'face'], ['11:33', 'id_card'], ['11:36', 'face'], ['12:12', 'id_card'], ['12:30', 'face'], ['17:00', 'id_card']],
+    dayHistDay($this->pratish, '2026-11-02', [['10:57', 'face'], ['11:33', 'id_card'], ['11:36', 'face'], ['12:12', 'id_card'], ['12:30', 'face'], ['17:00', 'id_card']],
         ['is_late' => true, 'late_minutes' => 22, 'status' => 'late', 'check_out' => '17:00']);
     // Kajal, Tuesday: in at 09:30, never out.
-    $this->kajalRow = dhDay($this->kajal, '2026-11-03', [['09:30', 'face']], ['status' => 'on_time']);
+    $this->kajalRow = dayHistDay($this->kajal, '2026-11-03', [['09:30', 'face']], ['status' => 'on_time']);
     // Saad, Tuesday: a clean day.
-    dhDay($this->saad, '2026-11-03', [['09:00', 'face'], ['18:00', 'id_card']], ['status' => 'on_time', 'check_out' => '18:00']);
+    dayHistDay($this->saad, '2026-11-03', [['09:00', 'face'], ['18:00', 'id_card']], ['status' => 'on_time', 'check_out' => '18:00']);
 });
 
-function dhEmployee(string $name, string $code, Department $department): Employee
+function dayHistEmployee(string $name, string $code, Department $department): Employee
 {
     return Employee::factory()->create(['user_id' => User::factory()->create(['name' => $name])->id, 'status' => 'active',
         'employee_id' => $code, 'joining_date' => '2024-01-01', 'department_id' => $department->id, 'shift_id' => test()->shift->id]);
 }
 
 /** @param  array<int, array{0: string, 1: string}>  $punches */
-function dhDay(Employee $employee, string $date, array $punches, array $attendance): Attendance
+function dayHistDay(Employee $employee, string $date, array $punches, array $attendance): Attendance
 {
     foreach ($punches as [$time, $method]) {
         AttendancePunch::create(['employee_id' => $employee->id, 'punched_at' => "{$date} {$time}:00", 'punch_date' => $date,
@@ -72,13 +72,13 @@ function dhDay(Employee $employee, string $date, array $punches, array $attendan
         'check_out' => $checkOut ? "{$date} {$checkOut}:00" : null, 'check_in_method' => 'face', 'work_mode' => 'office']);
 }
 
-function dhPage(?User $viewer = null)
+function dayHistPage(?User $viewer = null)
 {
     return Livewire::actingAs($viewer ?? test()->hr)->test(AllAttendance::class)->set('dateFrom', '2026-11-02')->set('dateTo', '2026-11-04');
 }
 
 test('the log is grouped by date, in order of arrival, with each date\'s totals', function () {
-    $page = dhPage()->assertOk()
+    $page = dayHistPage()->assertOk()
         ->assertSeeHtml('data-log-date="2026-11-03"')
         ->assertSeeHtml('data-log-date="2026-11-02"')
         ->assertSeeHtml('data-day-history-open=');
@@ -97,7 +97,7 @@ test('the log is grouped by date, in order of arrival, with each date\'s totals'
 });
 
 test('each row shows worked against the shift and the day as a timeline', function () {
-    $lines = dhPage()->viewData('lines');
+    $lines = dayHistPage()->viewData('lines');
     $pratish = $lines[$this->pratish->id.'|2026-11-02'];
     $kajal = $lines[$this->kajal->id.'|2026-11-03'];
 
@@ -117,15 +117,15 @@ test('each row shows worked against the shift and the day as a timeline', functi
         ->and($kajal['segments'])->toBe([['from' => 570, 'to' => 1110, 'kind' => 'open']])
         ->and($kajal['marks'])->toBe([['at' => 570, 'title' => 'Missed check-out', 'resolved' => false]]);
 
-    dhPage()->assertSeeHtml('data-segment="open"')->assertSeeHtml('data-mark')->assertSee('Not counted')->assertSee('No check-out punch');
+    dayHistPage()->assertSeeHtml('data-segment="open"')->assertSeeHtml('data-mark')->assertSee('Not counted')->assertSee('No check-out punch');
 });
 
 test('History opens one person\'s date and steps day by day, never past today', function () {
-    $page = dhPage()->call('openDayHistory', $this->pratish->id, '2026-11-02')
+    $page = dayHistPage()->call('openDayHistory', $this->pratish->id, '2026-11-02')
         ->assertSeeHtml('data-day-history="'.$this->pratish->id.'|2026-11-02"')
         ->assertSee('Monday, 02 Nov 2026')
         ->assertSeeHtml('data-history-punch="counted"')
-        ->assertSee('Out 18m');
+        ->assertSee('Break 18m');   // no break time on this shift: every step-out is break
 
     $history = $page->viewData('dayHistory');
     expect($history['sessions'])->toHaveCount(3)
@@ -161,7 +161,7 @@ test('History tells what changed the day: requests with every step, deleted ones
     $this->kajalRow->update(['original_check_out' => null, 'original_check_in' => '2026-11-03 09:45:00']);
     $this->travelTo(Carbon::parse('2026-11-04 15:00:00'));
 
-    $history = dhPage()->call('openDayHistory', $this->kajal->id, '2026-11-03')
+    $history = dayHistPage()->call('openDayHistory', $this->kajal->id, '2026-11-03')
         ->assertSee('What changed this day')
         ->assertSee('Seen on CCTV')
         ->assertSeeHtml('data-history-request="deleted"')
@@ -185,13 +185,13 @@ test('History tells what changed the day: requests with every step, deleted ones
 test('History and Correct this day stay inside the viewer\'s reach', function () {
     $scopedHr = User::factory()->create(['role' => UserRole::HrAdmin, 'scope_departments' => [$this->sales->id]]);
 
-    dhPage($scopedHr)->call('openDayHistory', $this->saad->id, '2026-11-03')->assertForbidden();
-    dhPage($scopedHr)->call('openDayHistory', $this->kajal->id, '2026-11-03')->assertSeeHtml('data-day-history=');
-    dhPage()->call('openDayHistory', $this->kajal->id, '2026-11-05')->assertNotFound();      // a future date
-    dhPage()->call('openDayHistory', $this->kajal->id, '2026-02-30')->assertNotFound();      // not a date
+    dayHistPage($scopedHr)->call('openDayHistory', $this->saad->id, '2026-11-03')->assertForbidden();
+    dayHistPage($scopedHr)->call('openDayHistory', $this->kajal->id, '2026-11-03')->assertSeeHtml('data-day-history=');
+    dayHistPage()->call('openDayHistory', $this->kajal->id, '2026-11-05')->assertNotFound();      // a future date
+    dayHistPage()->call('openDayHistory', $this->kajal->id, '2026-02-30')->assertNotFound();      // not a date
 
     // Mark Attendance for someone out of reach is refused even if the id is posted directly.
-    dhPage($scopedHr)->set('markEmployeeId', (string) $this->saad->id)->set('markDate', '2026-11-03')
+    dayHistPage($scopedHr)->set('markEmployeeId', (string) $this->saad->id)->set('markDate', '2026-11-03')
         ->set('markCheckIn', '09:00')->set('markCheckOut', '18:00')->set('markReason', 'Biometric failed')
         ->call('submitMarkAttendance')->assertForbidden();
 
@@ -199,14 +199,14 @@ test('History and Correct this day stay inside the viewer\'s reach', function ()
     $managerUser = User::factory()->create(['role' => UserRole::Manager]);
     Employee::factory()->create(['user_id' => $managerUser->id, 'status' => 'active']);
     $this->kajal->update(['manager_id' => $managerUser->id]);
-    dhPage($managerUser)->call('openDayHistory', $this->kajal->id, '2026-11-03')
+    dayHistPage($managerUser)->call('openDayHistory', $this->kajal->id, '2026-11-03')
         ->assertSeeHtml('data-day-history=')
         ->assertDontSeeHtml('data-history-correct')
         ->call('openMarkModal', $this->kajal->id, '2026-11-03')->assertForbidden();
 });
 
 test('Correct this day opens Mark Attendance filled in with the recorded day', function () {
-    dhPage()->call('openDayHistory', $this->saad->id, '2026-11-03')
+    dayHistPage()->call('openDayHistory', $this->saad->id, '2026-11-03')
         ->assertSeeHtml('data-history-correct')
         ->call('openMarkModal', $this->saad->id, '2026-11-03')
         ->assertSet('showMarkModal', true)
@@ -217,7 +217,7 @@ test('Correct this day opens Mark Attendance filled in with the recorded day', f
         ->assertSee('Apply correction');
 
     // Opened from the header it starts empty, on today.
-    dhPage()->call('openMarkModal')->assertSet('markEmployeeId', '')->assertSet('markDate', '2026-11-04');
+    dayHistPage()->call('openMarkModal')->assertSet('markEmployeeId', '')->assertSet('markDate', '2026-11-04');
 });
 
 test('the register reads a page of rows in one query per kind', function () {

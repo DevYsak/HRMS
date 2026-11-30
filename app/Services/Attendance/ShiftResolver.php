@@ -48,7 +48,7 @@ class ShiftResolver
             return null;
         }
 
-        [$startRaw, $endRaw, $grace, $standard, $threshold, $break, $name] = $this->sourceValues($shift, $settings);
+        [$startRaw, $endRaw, $grace, $standard, $threshold, $break, $name, $breakStartRaw] = $this->sourceValues($shift, $settings);
 
         if ($startRaw === null || $endRaw === null) {
             return null;
@@ -64,6 +64,18 @@ class ShiftResolver
 
         $buffer = (int) ($settings->auto_checkout_buffer_minutes ?? 30);
 
+        // The scheduled break (break time + break length). On a night shift a
+        // break time earlier than the start is on the next calendar day.
+        $breakStart = null;
+        $breakEnd = null;
+        if ($breakStartRaw !== null && $breakStartRaw !== '' && $break > 0) {
+            $breakStart = $this->anchor($breakStartRaw, $day);
+            if ($breakStart->lt($start) && $end->gt($start->copy()->endOfDay())) {
+                $breakStart->addDay();
+            }
+            $breakEnd = $breakStart->copy()->addMinutes($break);
+        }
+
         return new ResolvedShift(
             name: $name,
             start: $start,
@@ -73,6 +85,8 @@ class ShiftResolver
             otThresholdHours: $threshold,
             breakMinutes: $break,
             autoCheckoutBufferMinutes: $buffer,
+            breakStart: $breakStart,
+            breakEnd: $breakEnd,
         );
     }
 
@@ -116,7 +130,7 @@ class ShiftResolver
      * (09:00-18:00 here) match no shift the company actually runs, so using
      * them produced late marks against a working day nobody works.
      *
-     * @return array{0: mixed, 1: mixed, 2: int, 3: float, 4: float, 5: int, 6: string}
+     * @return array{0: mixed, 1: mixed, 2: int, 3: float, 4: float, 5: int, 6: string, 7: mixed}
      */
     protected function sourceValues(ShiftSetting $shift, ?AttendanceSetting $settings): array
     {
@@ -128,6 +142,7 @@ class ShiftResolver
             (float) ($shift->ot_threshold_hours ?? $shift->standard_hours ?? 9.0),
             (int) ($shift->break_duration ?? 0),
             $shift->name ?? 'Shift',
+            $shift->break_start_time,
         ];
     }
 

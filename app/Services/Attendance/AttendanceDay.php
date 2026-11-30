@@ -62,6 +62,8 @@ readonly class AttendanceDay
         public string $source,
         public string $status,
         public ?ResolvedShift $shift,
+        /** Time out before or after the shift's break window (informational, never deducted). */
+        public int $awayMinutes = 0,
     ) {}
 
     public function workedHours(): float
@@ -108,6 +110,7 @@ readonly class AttendanceDay
             'worked_minutes' => $this->workedMinutes,
             'worked_label' => self::hm($this->workedMinutes),
             'break_minutes' => $this->breakMinutes,
+            'away_minutes' => $this->awayMinutes,
             'excess_break' => $this->excessBreak,
             'is_late' => $this->isLate,
             'late_minutes' => $this->lateMinutes,

@@ -32,8 +32,9 @@
     ];
     $statusTone = fn (string $s): string => match (true) {
         $s === 'Late' => 'text-amber-600 dark:text-amber-400',
-        $s === 'On Time', $s === 'Working', $s === 'Back from break' => 'text-emerald-600 dark:text-emerald-400',
-        $s === 'On Break' => 'text-sky-600 dark:text-sky-400',
+        $s === 'On Time', $s === 'Working', $s === 'Back from break', $s === 'Back' => 'text-emerald-600 dark:text-emerald-400',
+        $s === 'On Break', $s === 'Break time' => 'text-sky-600 dark:text-sky-400',
+        $s === 'Stepped out' => 'text-orange-600 dark:text-orange-400',
         $s === 'Auto Checkout' => 'text-amber-600 dark:text-amber-400',
         str_starts_with($s, 'Regularised') => 'text-violet-600 dark:text-violet-300',
         default => 'text-zinc-600 dark:text-zinc-300',

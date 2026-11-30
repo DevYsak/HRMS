@@ -115,7 +115,7 @@ class PunchTimeline
             return $this->annotate($p, $f, $note);
         })->all();
 
-        $result = $this->assemble($kept, $directions, $stray, $ordered->count(), $rawEvents, $duplicateCount, $conflictCount, $day, $summary);
+        $result = $this->assemble($kept, $directions, $stray, $ordered->count(), $rawEvents, $duplicateCount, $conflictCount, $day, $summary, $shift);
 
         $result['flags'] = $this->flagsFor($result, $ordered, $otherDay->count());
 
@@ -495,7 +495,7 @@ class PunchTimeline
      * @param  array<int, array<string, mixed>>  $rawEvents
      * @return array<string, mixed>
      */
-    protected function assemble(Collection $kept, array $directions, array $stray, int $rawCount, array $rawEvents, int $duplicateCount, int $conflictCount, Carbon $day, ?AttendanceDailySummary $summary): array
+    protected function assemble(Collection $kept, array $directions, array $stray, int $rawCount, array $rawEvents, int $duplicateCount, int $conflictCount, Carbon $day, ?AttendanceDailySummary $summary, ?ResolvedShift $shift = null): array
     {
         // Rule 1 — set aside ignored stray taps; sessions/nodes are built only
         // from the effective punches the engine acts on.
@@ -568,7 +568,11 @@ class PunchTimeline
         // ── Validated sessions: an IN opens, the next OUT closes ────────────
         $sessions = [];
         $workingMinutes = 0;
+        // Time out between sessions, split by the shift's break window: the
+        // break is the part inside it, time away the rest (no window = all
+        // break). A break never starts just because someone stepped away.
         $breakMinutes = 0;
+        $awayMinutes = 0;
         $openIn = null;
         $prevOut = null;
         foreach ($kept as $i => $p) {
@@ -576,7 +580,9 @@ class PunchTimeline
                 if ($openIn === null) {
                     $openIn = $p;
                     if ($prevOut !== null) {
-                        $breakMinutes += (int) $prevOut->punched_at->diffInMinutes($p->punched_at);
+                        [$gapBreak, $gapAway] = ResolvedShift::split($shift, $prevOut->punched_at, $p->punched_at);
+                        $breakMinutes += $gapBreak;
+                        $awayMinutes += $gapAway;
                     }
                 } else {
                     $sessions[] = $this->incompleteSession(count($sessions) + 1, $openIn, null);
@@ -668,6 +674,10 @@ class PunchTimeline
             $mins = (int) ($sessions[$si]['minutes'] ?? 0);
             $sessions[$si]['break_after'] = $breakAfter;
             $sessions[$si]['break_after_label'] = $breakAfter > 0 ? $this->minutesToHm($breakAfter) : '—';
+            // The same gap split by the break window (break / time away).
+            [$sessions[$si]['break_after_break'], $sessions[$si]['break_after_away']] = $breakAfter > 0
+                ? ResolvedShift::split($shift, Carbon::createFromTimestampMs($thisOut, config('app.timezone')), Carbon::createFromTimestampMs($nextIn, config('app.timezone')))
+                : [0, 0];
             $sessions[$si]['productivity'] = $mins > 0 ? (int) round($mins / max(1, $mins + $breakAfter) * 100) : 0;
         }
 
@@ -691,6 +701,7 @@ class PunchTimeline
             'conflict_count' => $conflictCount,
             'working_minutes' => $workingMinutes,
             'break_minutes' => $breakMinutes,
+            'away_minutes' => $awayMinutes,
             'session_count' => count($sessions),
             'live' => $live,
             'live_start_ms' => $liveStartMs,
@@ -852,7 +863,7 @@ class PunchTimeline
             'nodes' => [], 'sessions' => [], 'raw_events' => [], 'first_in' => null, 'last_out' => null,
             'first_in_at' => null, 'last_out_at' => null,
             'raw_count' => 0, 'kept_count' => 0, 'duplicate_count' => 0, 'conflict_count' => 0,
-            'working_minutes' => 0, 'break_minutes' => 0, 'session_count' => 0,
+            'working_minutes' => 0, 'break_minutes' => 0, 'away_minutes' => 0, 'session_count' => 0,
             'live' => false, 'live_start_ms' => null, 'live_start_label' => null,
             'live_elapsed_minutes' => 0, 'missing_out' => false, 'needs_regularization' => false,
             'ignored' => [], 'ignored_count' => 0,

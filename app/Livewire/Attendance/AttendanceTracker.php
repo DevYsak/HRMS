@@ -2104,6 +2104,13 @@ class AttendanceTracker extends Component
             return;
         }
 
+        // A break starts at the shift's break time, not before.
+        if ($closed = app(AttendanceService::class)->breakClosedReason($this->todayAttendance)) {
+            \Flux::toast($closed, variant: 'warning');
+
+            return;
+        }
+
         if (! app(AttendanceService::class)->startBreak($this->todayAttendance)) {
             return;
         }

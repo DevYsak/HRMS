@@ -217,6 +217,9 @@
                             Grace</th>
                         <th
                             class="px-4 py-3 text-center text-[10px] font-black uppercase tracking-[0.12em] text-zinc-400">
+                            Break</th>
+                        <th
+                            class="px-4 py-3 text-center text-[10px] font-black uppercase tracking-[0.12em] text-zinc-400">
                             Std Hrs</th>
                         <th
                             class="px-4 py-3 text-center text-[10px] font-black uppercase tracking-[0.12em] text-zinc-400">
@@ -256,6 +259,14 @@
                                     {{ $shift->grace_minutes }}m
                                 </span>
                             </td>
+                            <td class="px-4 py-4 text-center" data-shift-break="{{ $shift->id }}">
+                                @if($shift->break_start_time && (int) $shift->break_duration > 0)
+                                    <span class="text-xs font-bold text-zinc-800 dark:text-zinc-100">{{ \Illuminate\Support\Carbon::parse($shift->break_start_time)->toImmutable()->userTime() }}</span>
+                                    <span class="block text-[11px] text-zinc-400">{{ (int) $shift->break_duration }} min</span>
+                                @else
+                                    <span class="text-xs font-semibold text-amber-600 dark:text-amber-400" title="Every step-out counts as break until a break time is set">Not set</span>
+                                @endif
+                            </td>
                             <td class="px-4 py-4 text-center">
                                 <span
                                     class="text-sm font-black text-zinc-900 dark:text-white">{{ (float) $shift->standard_hours }}h</span>
@@ -282,7 +293,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="py-14 text-center">
+                            <td colspan="8" class="py-14 text-center">
                                 <div class="flex flex-col items-center gap-3">
                                     <div
                                         class="flex size-14 items-center justify-center rounded-2xl bg-zinc-50 dark:bg-zinc-800">
@@ -353,6 +364,20 @@
                                 <flux:description>Expected net work hours per day (used for OT calculation).
                                 </flux:description>
                             </flux:field>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-4" data-shift-break-fields>
+                            <flux:field>
+                                <flux:label>Break starts at</flux:label>
+                                <flux:input wire:model="shiftBreakStart" type="time" />
+                                <flux:error name="shiftBreakStart" />
+                            </flux:field>
+                            <flux:field>
+                                <flux:label>Break length</flux:label>
+                                <flux:input wire:model="shiftBreakMinutes" type="number" min="0" max="240" suffix="mins" required />
+                                <flux:error name="shiftBreakMinutes" />
+                            </flux:field>
+                            <flux:description class="col-span-2">Time out inside the break counts as break. Time out before or after it shows as time away. The web Break button works only during the break. Leave the time empty to count every step-out as break.</flux:description>
                         </div>
 
                         <flux:input wire:model="shiftDescription" label="Description (optional)"

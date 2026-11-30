@@ -153,11 +153,13 @@ class AttendanceScoreEngine
                 'Punches were corrected via an approved regularization.');
         }
 
-        // Break violation — beyond the shift's break allowance.
+        // Break violation — all the time out (the break plus any time away
+        // outside the break window) beyond the shift's break allowance.
         $allowance = $shift?->breakMinutes ?? 0;
-        if ($allowance > 0 && $breakMin > $allowance) {
+        $awayMin = $calcDay->awayMinutes;
+        if ($allowance > 0 && $breakMin + $awayMin > $allowance) {
             $apply('break_violation', 'Break allowance exceeded', -$settings->break_violation_penalty,
-                $breakMin.'m of breaks vs the '.$allowance.'m shift allowance.');
+                ($awayMin > 0 ? $breakMin.'m break + '.$awayMin.'m away' : $breakMin.'m of breaks').' vs the '.$allowance.'m shift allowance.');
         }
 
         // Short hours — worked under 90% of the standard day (half-days exempt).

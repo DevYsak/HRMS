@@ -109,9 +109,33 @@ class AttendanceService
         return $attendance->fresh();
     }
 
+    /**
+     * Why a break cannot start now, or null when it can. With a scheduled
+     * break (the shift's break time and length) a break starts only inside
+     * it — never just because someone steps away earlier.
+     */
+    public function breakClosedReason(Attendance $attendance, ?Carbon $now = null): ?string
+    {
+        $now ??= Carbon::now();
+        $shift = $attendance->employee
+            ? app(ShiftResolver::class)->resolve($attendance->employee, Carbon::parse($attendance->date->toDateString()))
+            : null;
+        if (! $shift?->hasBreakWindow()) {
+            return null;
+        }
+
+        $window = $shift->breakStart->toImmutable()->userTime().' – '.$shift->breakEnd->toImmutable()->userTime();
+
+        return match (true) {
+            $now->lt($shift->breakStart) => 'Your break starts at '.$shift->breakStart->toImmutable()->userTime().' (break time '.$window.').',
+            $now->gte($shift->breakEnd) => 'Your break time today was '.$window.'.',
+            default => null,
+        };
+    }
+
     public function startBreak(Attendance $attendance): ?BreakLog
     {
-        if ($attendance->check_out || $attendance->activeBreak()->exists()) {
+        if ($attendance->check_out || $attendance->activeBreak()->exists() || $this->breakClosedReason($attendance) !== null) {
             return null;
         }
 
