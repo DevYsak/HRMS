@@ -62,6 +62,13 @@ class EarnedLeaveAccrualService
     /** The day of the following month a month's credit is due, unless configured otherwise. */
     public const CREDIT_DAY = 15;
 
+    /** meta.kind of a reversal that moved an early credit to its credit date (moveEarly()). */
+    public const MOVE_KIND = 'moved_to_credit_day';
+
+    public const MOVE = 'MOVE';
+
+    public const SKIP = 'SKIP';
+
     /** Statuses whose completed months can still be earned (a leaver needs a last working day). */
     private const LEFT = ['resigned', 'terminated', 'absconded', 'inactive', 'archived'];
 
@@ -183,7 +190,11 @@ class EarnedLeaveAccrualService
         if ($live->where('entry_type', LeaveLedgerEntry::TYPE_ACCRUAL)->reject(fn ($e) => str_starts_with((string) $e->idempotency_key, self::KEY_PREFIX.':'))->isNotEmpty()) {
             return $stop(self::REVIEW, 'Earned Leave holds accrual credits from another process — review before automatic accrual.');
         }
-        if ($ours->contains(fn ($e) => $e->reverses_entry_id !== null)) {
+        // A reversal of one of our credits (its key is reversal:{id}): one that
+        // moved an early credit to its credit date is re-credited then; any
+        // other was HR's decision and is never undone automatically.
+        $reversals = $entries->filter(fn (LeaveLedgerEntry $e) => $e->reverses_entry_id !== null && $ours->contains('id', $e->reverses_entry_id));
+        if ($reversals->contains(fn (LeaveLedgerEntry $e) => ($e->meta['kind'] ?? null) !== self::MOVE_KIND)) {
             return $stop(self::REVIEW, 'A monthly accrual was reversed by hand — re-crediting it needs an HR decision.');
         }
         if (count($credited) !== count(array_unique($credited))) {
@@ -385,9 +396,119 @@ class EarnedLeaveAccrualService
         return $due->gt($end) ? $end : $due;
     }
 
+    /** The deterministic key; versioned (:v2, :v3) only when an earlier credit for the month was reversed. */
     public function keyFor(Employee $employee, LeaveYear $year, string $month): string
     {
-        return self::KEY_PREFIX.":{$employee->id}:{$year->id}:{$month}";
+        $key = self::KEY_PREFIX.":{$employee->id}:{$year->id}:{$month}";
+        $earlier = LeaveLedgerEntry::where('idempotency_key', $key)->orWhere('idempotency_key', 'like', $key.':v%')->count();
+
+        return $earlier === 0 ? $key : $key.':v'.($earlier + 1);
+    }
+
+    /**
+     * Monthly credits posted before their credit date — November's day
+     * credited on 1 December under the old 1st-of-the-month rule — with what
+     * moving each to its credit date would do. Writes nothing.
+     *
+     * MOVE: the credit is taken back today and the daily job credits the
+     * month again on its credit date. SKIP (left as it is, with the reason):
+     * the employee's accrual needs review, the month is not one they earned,
+     * or taking the day back would put their balance below zero.
+     *
+     * @param  array<int, string>  $employeeCodes
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function earlyCredits(Carbon $today, array $employeeCodes = []): Collection
+    {
+        $today = $today->copy()->startOfDay();
+        $year = $this->yearFor($today);
+
+        $entries = LeaveLedgerEntry::where('leave_year_id', $year->id)->where('entry_type', LeaveLedgerEntry::TYPE_ACCRUAL)
+            ->whereNull('reverses_entry_id')->where('idempotency_key', 'like', self::KEY_PREFIX.':%')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('leave_ledger_entries as r')->whereColumn('r.reverses_entry_id', 'leave_ledger_entries.id'))
+            ->when($employeeCodes !== [], fn ($q) => $q->whereIn('employee_id', Employee::whereIn('employee_id', $employeeCodes)->pluck('id')))
+            ->orderBy('employee_id')->orderBy('id')->get()
+            ->filter(fn (LeaveLedgerEntry $e) => isset($e->meta['month']) && $this->creditDate((string) $e->meta['month'], $year)->gt($today));
+
+        $employees = Employee::with(['user', 'exitRecord'])->whereIn('id', $entries->pluck('employee_id')->unique())->get()->keyBy('id');
+        $plans = [];
+
+        return $entries->map(function (LeaveLedgerEntry $entry) use ($employees, $year, $today, &$plans) {
+            $employee = $employees->get($entry->employee_id);
+            $month = (string) $entry->meta['month'];
+            $plans[$entry->employee_id] ??= $employee ? $this->planFor($employee, $year, $today) : null;
+            $plan = $plans[$entry->employee_id];
+            $available = $plan['available'] ?? null;
+            $after = $available === null ? null : round($available - (float) $entry->days, 2);
+
+            $row = [
+                'entry_id' => $entry->id,
+                'employee_id' => $entry->employee_id,
+                'employee' => $employee?->user?->name ?? 'Employee #'.$entry->employee_id,
+                'code' => $employee?->employee_id,
+                'year_id' => $year->id,
+                'month' => $month,
+                'days' => (float) $entry->days,
+                'credited_on' => $entry->meta['credited_on'] ?? $entry->created_at?->toDateString(),
+                'credit_date' => $this->creditDate($month, $year)->toDateString(),
+                'available' => $available,
+                'available_after' => $after,
+                'as_of' => $today->toDateString(),
+            ];
+
+            $why = match (true) {
+                $plan === null => 'The employee record is missing.',
+                ! in_array($plan['status'], [self::READY, self::NO_CHANGE], true) => 'Accrual needs HR first: '.$plan['reason'],
+                ! in_array($month, $plan['eligible_months'], true) => $month.' is not a month this employee earned — HR decides.',
+                $after === null || $after < -self::EPSILON => 'Taking the day back would leave '.($after ?? 0).' — left as it is.',
+                default => null,
+            };
+
+            return $why === null
+                ? ['status' => self::MOVE, 'reason' => 'Taken back today; credited again on '.Carbon::parse($row['credit_date'])->format('d M Y').'.'] + $row
+                : ['status' => self::SKIP, 'reason' => $why] + $row;
+        })->values();
+    }
+
+    /**
+     * Move one early credit (an earlyCredits() MOVE row) to its credit date:
+     * re-judged inside the transaction, the credit is reversed today and the
+     * daily job credits the month again on its credit date under a new key.
+     *
+     * @param  array<string, mixed>  $planned
+     * @return array<string, mixed>
+     */
+    public function moveEarly(array $planned, ?User $actor = null): array
+    {
+        return DB::transaction(function () use ($planned, $actor) {
+            $entry = LeaveLedgerEntry::findOrFail($planned['entry_id']);
+            $year = LeaveYear::findOrFail($entry->leave_year_id);
+            $balance = $this->balance(Employee::findOrFail($entry->employee_id), LeaveType::findOrFail($entry->leave_type_id), $year);
+            // A second run (retry, overlap) waits here, then re-judges on what the first wrote.
+            LeaveBalance::whereKey($balance?->id)->lockForUpdate()->first();
+
+            $row = $this->earlyCredits(Carbon::parse($planned['as_of']))->firstWhere('entry_id', $entry->id);
+            if ($row === null || $row['status'] !== self::MOVE) {
+                return $row ?? ['status' => self::SKIP, 'reason' => 'No longer an early credit.'] + $planned;
+            }
+
+            $on = Carbon::parse($row['credit_date']);
+            $reversal = $this->ledger->reverse($entry, 'Earned Leave for '.Carbon::parse($row['month'].'-01')->format('F Y').' moved to '.$on->format('d M Y')
+                .': it is credited on the '.$this->creditDayLabel().' of the following month.', $actor, [
+                    'meta' => ['kind' => self::MOVE_KIND, 'month' => $row['month'], 'moved_to' => $row['credit_date'],
+                        'actor' => $actor ? 'user:'.$actor->id : 'system'],
+                ]);
+            $this->ledger->rebuild($balance->fresh());
+
+            app(AuditService::class)->event('LEAVE_EARNED_ACCRUAL_MOVED', AuditService::LEAVE, $balance->fresh(),
+                old: ['ledger_entry_id' => $entry->id, 'credited_on' => $row['credited_on']],
+                new: ['reversal_entry_id' => $reversal->id, 'month' => $row['month'], 'credited_again_on' => $row['credit_date'],
+                    'actor' => $actor ? $actor->email : 'system'],
+                reason: 'Earned Leave for '.$row['month'].' moved to its credit date '.$row['credit_date'],
+                subjectEmployeeId: $entry->employee_id, actor: $actor);
+
+            return ['status' => 'MOVED', 'reason' => 'Taken back today; credited again on '.$on->format('d M Y').'.'] + $row;
+        });
     }
 
     /** Why the policy rule cannot drive monthly accrual, or null. */

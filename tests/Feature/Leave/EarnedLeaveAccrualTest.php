@@ -300,3 +300,89 @@ test('the schedule runs the accrual daily (credits fall due on the 15th) only wh
     config(['leave_provisioning.earned_accrual_enabled' => true]);
     expect($event->filtersPass(app()))->toBeTrue();
 });
+
+// ── Moving an early credit to its credit date ────────────────────────────────
+
+/** Credits July–November the old way: November's day on 1 December. */
+function eaCreditedOnFirst(Employee $employee): void
+{
+    config(['leave_provisioning.earned_accrual_credit_day' => 1]);
+    eaRun($employee, '2026-12-01');
+    config(['leave_provisioning.earned_accrual_credit_day' => 15]);
+}
+
+test('November credited on 1 December moves to 15 December: taken back today, credited again on the 15th, never twice', function () {
+    $employee = eaEmployee('EA-020');
+    $this->travelTo(Carbon::parse('2026-12-01 00:20:00'));
+    eaCreditedOnFirst($employee);
+    $this->travelTo(Carbon::parse('2026-12-01 18:00:00'));
+    expect(eaAvailable($employee))->toEqual(5.0);
+
+    $counts = fn () => [LeaveLedgerEntry::count(), AuditLog::where('event', 'LEAVE_EARNED_ACCRUAL_MOVED')->count()];
+    $before = $counts();
+    $this->artisan('leave:move-early-accrual')
+        ->expectsOutputToContain('PREVIEW — nothing is written')->expectsOutputToContain('EA-020')->expectsOutputToContain('MOVE')->assertSuccessful();
+    expect($counts())->toBe($before);
+
+    $this->artisan('leave:move-early-accrual', ['--apply' => true, '--actor' => 'hr.accrual@example.com'])->assertSuccessful();
+    $november = LeaveLedgerEntry::where('idempotency_key', "earned-accrual:{$employee->id}:{$this->year->id}:2026-11")->sole();
+    $reversal = LeaveLedgerEntry::where('reverses_entry_id', $november->id)->sole();
+    expect(eaAvailable($employee))->toEqual(4.0)
+        ->and($reversal->meta)->toMatchArray(['kind' => Accrual::MOVE_KIND, 'month' => '2026-11', 'moved_to' => '2026-12-15'])
+        ->and($reversal->effective_date->toDateString())->toBe('2026-12-01')
+        ->and(AuditLog::where('event', 'LEAVE_EARNED_ACCRUAL_MOVED')->where('subject_employee_id', $employee->id)->sole()->user_id)->toBe($this->hr->id);
+
+    // A second run finds nothing; nothing comes back before the 15th.
+    $this->artisan('leave:move-early-accrual', ['--apply' => true])->expectsOutputToContain('Nothing to move')->assertSuccessful();
+    $this->travelTo(Carbon::parse('2026-12-14 00:20:00'));
+    expect(eaRun($employee, '2026-12-14')['status'])->toBe(Accrual::NO_CHANGE)
+        ->and(eaAvailable($employee))->toEqual(4.0)
+        ->and(app(EarnedLeaveBreakdown::class)->for($employee->fresh(), $this->year)['next_credit'])->toMatchArray(['month' => '2026-11', 'date' => '2026-12-15']);
+
+    // 15 December: November again, under a new key, effective that day — once.
+    $this->travelTo(Carbon::parse('2026-12-15 00:20:00'));
+    expect(eaRun($employee, '2026-12-15')['due_months'])->toBe(['2026-11']);
+    $again = LeaveLedgerEntry::where('idempotency_key', "earned-accrual:{$employee->id}:{$this->year->id}:2026-11:v2")->sole();
+    expect($again->effective_date->toDateString())->toBe('2026-12-15')
+        ->and(eaAvailable($employee))->toEqual(5.0)
+        ->and(eaRun($employee, '2026-12-15')['status'])->toBe(Accrual::NO_CHANGE)
+        ->and(eaAvailable($employee))->toEqual(5.0);
+
+    $this->artisan('leave:verify', ['--year' => '2026/27'])->assertSuccessful();
+});
+
+test('the move leaves alone an employee whose accrual needs HR, a month they did not earn, or a balance that would go below zero', function () {
+    $left = eaEmployee('EA-021');
+    eaCreditedOnFirst($left);
+    // Their last working day (20 Nov) is recorded after November was credited.
+    ExitRecord::create(['employee_id' => $left->id, 'last_working_day' => '2026-11-20', 'exit_type' => 'resignation']);
+
+    $spent = eaEmployee('EA-022');
+    eaCreditedOnFirst($spent);
+    $balance = app(LeaveMovementService::class)->balanceFor($spent->id, $this->earned->id, Carbon::parse('2026-07-01'));
+    app(LeaveLedgerService::class)->debit($balance->fresh(), LeaveLedgerEntry::TYPE_USAGE, 5, Carbon::parse('2026-11-20'), 'ea-used-'.$spent->id);
+    app(LeaveLedgerService::class)->rebuild($balance->fresh());
+
+    $this->travelTo(Carbon::parse('2026-12-02 10:00:00'));
+    $rows = app(Accrual::class)->earlyCredits(Carbon::today())->keyBy('code');
+    expect($rows['EA-021'])->toMatchArray(['status' => Accrual::SKIP, 'month' => '2026-11'])
+        ->and($rows['EA-022'])->toMatchArray(['status' => Accrual::SKIP, 'available' => 0.0, 'available_after' => -1.0]);
+
+    $this->artisan('leave:move-early-accrual', ['--apply' => true])->assertSuccessful();
+    expect(eaAvailable($left))->toEqual(5.0)
+        ->and(eaAvailable($spent))->toEqual(0.0)
+        ->and(LeaveLedgerEntry::whereNotNull('reverses_entry_id')->exists())->toBeFalse();
+});
+
+test('a monthly credit HR reverses by hand is held for review, never credited again automatically', function () {
+    $employee = eaEmployee('EA-023');
+    eaRun($employee, '2026-08-15');
+    $july = LeaveLedgerEntry::where('employee_id', $employee->id)->where('leave_type_id', $this->earned->id)->sole();
+    app(LeaveLedgerService::class)->reverse($july, 'HR: credited in error', $this->hr);
+    app(LeaveLedgerService::class)->rebuild(LeaveBalance::where('employee_id', $employee->id)->where('leave_type_id', $this->earned->id)->sole());
+
+    $row = eaRun($employee, '2026-09-15');
+    expect($row['status'])->toBe(Accrual::REVIEW)
+        ->and($row['reason'])->toContain('reversed by hand')
+        ->and(eaAvailable($employee))->toEqual(0.0);
+});
