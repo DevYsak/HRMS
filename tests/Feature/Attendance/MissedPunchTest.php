@@ -146,6 +146,18 @@ test('My Attendance highlights the missed punches, lists them, counts the month 
         ->assertSee('Missed OUT');
 });
 
+test('Today Activity shows a missed punch on the same 12-hour clock as the punches, whatever the time preference', function () {
+    // Face IN 10:30, Face IN again 14:12 → a missed OUT between them.
+    mpPunch($this->employee, '2026-11-25 14:12:00', 'face');
+    $this->user->update(['time_format' => 'H:i']);
+
+    Livewire::actingAs($this->user->fresh())->test(AttendanceTracker::class)
+        ->assertSee('10:30 AM – 02:12 PM')
+        ->assertSee('Missed OUT between 10:30 AM and 02:12 PM')
+        ->assertSee('After 02:12 PM')
+        ->assertDontSee('10:30 – 14:12');
+});
+
 test('a missed-punch link opens the regularisation request for that day', function () {
     Livewire::actingAs($this->user)->withQueryParams(['regularise' => '2026-11-23'])
         ->test(AttendanceTracker::class)

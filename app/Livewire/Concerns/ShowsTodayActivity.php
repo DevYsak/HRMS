@@ -213,6 +213,9 @@ trait ShowsTodayActivity
         $tz = config('app.timezone');
         $events = [];
         $fmt = fn (int $ms, string $format) => Carbon::createFromTimestampMs($ms, $tz)->format($format);
+        // Every time on the strip — punches, breaks, missed punches, auto
+        // checkout — on the same 12-hour clock, so no card reads 14:05 beside 02:05 PM.
+        $clock = fn (?int $ms) => $ms ? $fmt($ms, 'h:i A') : '—';
 
         // Approved regularisation for today (the employee's own — reason and approver are theirs to see).
         $regularisation = AttendanceRegularisation::with('reviewer')
@@ -273,7 +276,7 @@ trait ShowsTodayActivity
             $events[] = [
                 'ts' => (int) $node['ts_ms'],
                 'kind' => $kind,
-                'time' => $fmt((int) $node['ts_ms'], 'h:i A'),
+                'time' => $clock((int) $node['ts_ms']),
                 'title' => $isException ? 'Exception '.($isIn ? 'IN' : 'OUT') : ($isReg ? 'Regularised '.($isIn ? 'IN' : 'OUT') : $methodTitle.' '.($isIn ? 'IN' : 'OUT')),
                 'badge' => $isException ? 'EXC' : ($isReg ? 'REG' : ($isIn ? 'IN' : 'OUT')),
                 'details' => $details,
@@ -287,14 +290,14 @@ trait ShowsTodayActivity
         $att = $this->todayAttendance;
         if ($events === [] && $att?->check_in) {
             $events[] = [
-                'ts' => $att->check_in->getTimestampMs(), 'kind' => 'in', 'time' => $att->check_in->toImmutable()->userTime(),
+                'ts' => $att->check_in->getTimestampMs(), 'kind' => 'in', 'time' => $clock($att->check_in->getTimestampMs()),
                 'title' => 'Web IN', 'badge' => 'IN',
                 'details' => ['Event' => 'Web clock-in', 'Time' => $att->check_in->format('h:i:s A'), 'Effective event' => 'IN', 'Source' => ucfirst((string) ($att->check_in_method ?: 'web'))],
             ];
             $firstInIndex = 0;
             if ($att->check_out && ! $ctx['autoClosed']) {
                 $events[] = [
-                    'ts' => $att->check_out->getTimestampMs(), 'kind' => 'out', 'time' => $att->check_out->toImmutable()->userTime(),
+                    'ts' => $att->check_out->getTimestampMs(), 'kind' => 'out', 'time' => $clock($att->check_out->getTimestampMs()),
                     'title' => 'Web OUT', 'badge' => 'OUT',
                     'details' => ['Event' => 'Web clock-out', 'Time' => $att->check_out->format('h:i:s A'), 'Effective event' => 'OUT', 'Source' => ucfirst((string) ($att->check_out_method ?: 'web'))],
                 ];
@@ -309,13 +312,13 @@ trait ShowsTodayActivity
         if ($att) {
             foreach (BreakLog::where('attendance_id', $att->id)->orderBy('break_start')->get() as $break) {
                 $events[] = [
-                    'ts' => $break->break_start->getTimestampMs(), 'kind' => 'break_start', 'time' => $break->break_start->toImmutable()->userTime(),
+                    'ts' => $break->break_start->getTimestampMs(), 'kind' => 'break_start', 'time' => $clock($break->break_start->getTimestampMs()),
                     'title' => 'Break Start', 'badge' => 'BREAK',
                     'details' => ['Event' => 'Break started', 'Time' => $break->break_start->format('h:i:s A'), 'Note' => 'Breaks are shown for information and never deducted from worked time'],
                 ];
                 if ($break->break_end) {
                     $events[] = [
-                        'ts' => $break->break_end->getTimestampMs(), 'kind' => 'break_end', 'time' => $break->break_end->toImmutable()->userTime(),
+                        'ts' => $break->break_end->getTimestampMs(), 'kind' => 'break_end', 'time' => $clock($break->break_end->getTimestampMs()),
                         'title' => 'Break End', 'badge' => 'BREAK',
                         'details' => ['Event' => 'Break ended', 'Time' => $break->break_end->format('h:i:s A'), 'Duration' => (int) $break->duration_minutes.'m'],
                     ];
@@ -326,7 +329,7 @@ trait ShowsTodayActivity
         // The nightly auto checkout closed the day at the shift end (not a real OUT).
         if ($ctx['autoClosed'] && $att?->check_out) {
             $events[] = [
-                'ts' => $att->check_out->getTimestampMs(), 'kind' => 'auto', 'time' => $att->check_out->toImmutable()->userTime(),
+                'ts' => $att->check_out->getTimestampMs(), 'kind' => 'auto', 'time' => $clock($att->check_out->getTimestampMs()),
                 'title' => 'Auto Checkout', 'badge' => 'AUTO',
                 'details' => ['Event' => 'Auto checkout', 'Time' => $att->check_out->format('h:i:s A'), 'Effective event' => 'OUT', 'Source' => 'System', 'Note' => Attendance::AUTO_CHECKOUT_EXPLANATION],
             ];
@@ -340,14 +343,18 @@ trait ShowsTodayActivity
                 'out' => 'Missed OUT',
                 default => 'Missed Check-out',
             };
+            $from = $clock(isset($missed['after_ms']) ? (int) $missed['after_ms'] : null);
+            $until = $clock(isset($missed['before_ms']) ? (int) $missed['before_ms'] : null);
             $events[] = [
                 'ts' => (int) ($missed['after_ms'] ?? 0) + 1,
                 'kind' => 'missed',
-                'time' => $missed['kind'] === 'checkout' ? 'After '.$missed['after'] : $missed['after'].' – '.$missed['before'],
+                'time' => $missed['kind'] === 'checkout' ? 'After '.$from : $from.' – '.$until,
                 'title' => $title,
                 'badge' => 'MISSED',
                 'details' => [
-                    'Event' => $missed['label'],
+                    'Event' => $missed['kind'] === 'checkout'
+                        ? 'No check-out after '.$from.(! empty($missed['auto_closed']) ? ' — the system closed the day' : '')
+                        : $title.' between '.$from.' and '.$until,
                     'Status' => $missed['resolved'] ? 'Regularised' : 'Not regularised yet',
                     'What to do' => $missed['resolved'] ? 'Nothing — HR approved the correction' : 'Request a regularisation so your hours are right',
                 ],
@@ -374,7 +381,7 @@ trait ShowsTodayActivity
             'events' => $events,
             'state' => $state,
             'clock_start_ms' => $clockStart,
-            'since' => $clockStart ? $fmt((int) $clockStart, 'h:i A') : null,
+            'since' => $clockStart ? $clock((int) $clockStart) : null,
             // Punches missed this calendar month against the monthly allowance.
             'missed_month' => $this->missedMonthCount,
             'missed_allowance' => MissedPunchTracker::allowance(),

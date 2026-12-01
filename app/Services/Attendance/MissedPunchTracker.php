@@ -148,6 +148,7 @@ class MissedPunchTracker
                 'before' => $after ? $this->clock($after) : null,
                 'after_at' => $afterAt,
                 'after_ms' => $before ? (int) $before['ts_ms'] : null,
+                'before_ms' => $after ? (int) $after['ts_ms'] : null,
                 'resolved' => $resolved,
                 'auto_closed' => $kind === self::KIND_CHECKOUT && $autoClosed,
             ];
