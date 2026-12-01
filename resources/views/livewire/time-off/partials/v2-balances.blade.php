@@ -74,7 +74,7 @@
                         {!! $stat('Pending', $fmt($bd['pending'] ?? $earned['pending'])) !!}
                     </dl>
                     @if($bd)
-                        <p class="mt-3 text-xs text-zinc-500 dark:text-zinc-400" data-earned-rule>{{ $fmt($bd['monthly_days']) }} day per completed month · leave year {{ $longDate($bd['year']['starts_on']) }} – {{ $longDate($bd['year']['ends_on']) }}@if($nextCredit) · next credit {{ $nextCredit }}@endif</p>
+                        <p class="mt-3 text-xs text-zinc-500 dark:text-zinc-400" data-earned-rule>{{ $fmt($bd['monthly_days']) }} day per completed month, credited on the {{ $bd['credit_day'] }} of the next month · leave year {{ $longDate($bd['year']['starts_on']) }} – {{ $longDate($bd['year']['ends_on']) }}@if($nextCredit) · next credit {{ $nextCredit }}@endif</p>
                     @endif
                     <div class="mt-4 flex flex-wrap gap-2">
                         <flux:button size="sm" variant="primary" x-on:click="Livewire.dispatch('open-request-leave', { leaveTypeId: {{ $earned['id'] }} })">Request Leave</flux:button>
@@ -159,7 +159,7 @@
                         @endforeach
                     </dl>
                     <dl class="mt-3 grid grid-cols-1 gap-1 text-xs text-zinc-600 sm:grid-cols-2 dark:text-zinc-300">
-                        <div><dt class="inline text-zinc-500 dark:text-zinc-400">Monthly accrual:</dt> <dd class="inline font-semibold">{{ $fmt($bd['monthly_days']) }} day after each completed month, up to {{ $fmt($bd['annual_entitlement']) }} new days a year ({{ $fmt($bd['generated_this_year']) }} so far)</dd></div>
+                        <div><dt class="inline text-zinc-500 dark:text-zinc-400">Monthly accrual:</dt> <dd class="inline font-semibold">{{ $fmt($bd['monthly_days']) }} day per completed month, credited on the {{ $bd['credit_day'] }} of the next month, up to {{ $fmt($bd['annual_entitlement']) }} new days a year ({{ $fmt($bd['generated_this_year']) }} so far)</dd></div>
                         <div><dt class="inline text-zinc-500 dark:text-zinc-400">Leave year:</dt> <dd class="inline font-semibold">{{ $longDate($bd['year']['starts_on']) }} – {{ $longDate($bd['year']['ends_on']) }}</dd></div>
                         @if($bd['starts_from'])
                             <div><dt class="inline text-zinc-500 dark:text-zinc-400">Monthly accrual starts from:</dt> <dd class="inline font-semibold">{{ \Illuminate\Support\Carbon::parse($bd['starts_from'])->format('F Y') }}</dd></div>

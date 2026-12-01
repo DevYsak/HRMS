@@ -31,7 +31,7 @@ use Throwable;
     {--actor= : Email of the HR / admin user running it by hand (scheduled runs are the system)}
     {--all : Also list employees whose policy has no Earned Leave}
     {--csv= : Also write the rows to this CSV path}')]
-#[Description('Earned Leave monthly accrual — 1 day per completed month, idempotent, catches up missed months (preview writes nothing)')]
+#[Description('Earned Leave monthly accrual — 1 day per completed month, credited on the 15th of the following month; idempotent, catches up missed months (preview writes nothing)')]
 class AccrueEarnedLeave extends Command
 {
     /** Employees left out of the run because their policy has no Earned Leave. */

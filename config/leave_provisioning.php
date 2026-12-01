@@ -64,8 +64,15 @@ return [
     | months. OFF by default: switch it on only after its preview has been
     | reviewed on live. Previews and manual --apply runs are always allowed.
     |
+    | A month's day is due on `earned_accrual_credit_day` of the following
+    | month (default the 15th: November's day on 15 December); June's day on
+    | 1 July, when the leave year closes. The job runs daily, so a missed day
+    | is caught up by the next run and nothing is credited twice.
+    |
     */
 
     'earned_accrual_enabled' => (bool) env('LEAVE_EARNED_ACCRUAL_ENABLED', false),
+
+    'earned_accrual_credit_day' => (int) env('LEAVE_EARNED_ACCRUAL_DAY', 15),
 
 ];

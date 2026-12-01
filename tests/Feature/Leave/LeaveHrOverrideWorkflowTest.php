@@ -40,9 +40,11 @@ use Livewire\Livewire;
  *  - the balance at application and every notification / email are kept.
  *
  * Clock: Mon 2 Nov 2026. July–October credited (4 days). Sat/Sun off.
+ * These scenarios date monthly credits on the 1st of the following month;
+ * the default 15th is covered by EarnedLeaveAccrualTest.
  */
 beforeEach(function () {
-    config(['leave_provisioning.policy_engine_v2' => true]);
+    config(['leave_provisioning.policy_engine_v2' => true, 'leave_provisioning.earned_accrual_credit_day' => 1]);
     $this->year = LeaveYear::firstOrCreate(['starts_on' => '2026-07-01', 'ends_on' => '2027-06-30'], ['label' => '2026/27']);
     AttendanceSetting::query()->delete();
     AttendanceSetting::create(['weekly_off_days' => [0, 6]]);

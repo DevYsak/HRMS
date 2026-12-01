@@ -36,11 +36,12 @@ use Livewire\Livewire;
  * booking — checked date by date. Submit and approval read the same figure.
  *
  * Clock: Mon 2 Nov 2026 (leave year 2026/27); July–October are credited
- * (4 days). Saturday and Sunday are off.
+ * (4 days). Saturday and Sunday are off. These scenarios date monthly credits
+ * on the 1st of the following month; the last test uses the default 15th.
  */
 beforeEach(function () {
     Notification::fake();
-    config(['leave_provisioning.policy_engine_v2' => true]);
+    config(['leave_provisioning.policy_engine_v2' => true, 'leave_provisioning.earned_accrual_credit_day' => 1]);
     $this->year = LeaveYear::firstOrCreate(['starts_on' => '2026-07-01', 'ends_on' => '2027-06-30'], ['label' => '2026/27']);
     AttendanceSetting::query()->delete();
     AttendanceSetting::create(['weekly_off_days' => [0, 6]]);
@@ -237,4 +238,13 @@ test('HR sees the same figures and the employee\'s other requests on the request
     lpApprove($december);
     expect($december->fresh()->status)->toBe('approved')
         ->and(lpAvailable())->toBe(-1.0);
+});
+
+test('with credits on the 15th, leave on 14 December cannot count on November\'s day; leave from 15 December can', function () {
+    config(['leave_provisioning.earned_accrual_credit_day' => 15]);
+    $projection = fn (string $start) => app(LeaveBalanceProjection::class)->for($this->employee->fresh(), $this->earned, Carbon::parse($start));
+
+    expect($projection('2026-12-14'))->toMatchArray(['expected_months' => [], 'capacity' => 4.0])
+        ->and($projection('2026-12-15'))->toMatchArray(['expected_months' => ['2026-11'], 'capacity' => 5.0])
+        ->and($projection('2027-01-15'))->toMatchArray(['expected_months' => ['2026-11', '2026-12'], 'capacity' => 6.0]);
 });

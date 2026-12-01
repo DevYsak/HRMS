@@ -86,7 +86,9 @@ class EmployeeLeaveOverviewService
                 'name' => $policy?->name,
                 'csl_days' => ConexusLeavePolicyService::CSL_ANNUAL_DAYS,
                 'mdl_days' => (int) ($policy?->mandatory_leave_days ?? ConexusLeavePolicyService::MDL_DAYS),
-                'grant' => '1 day is earned for each completed month of the leave year (at most 12); unused days carry forward and never lapse.',
+                'grant' => '1 day is earned for each completed month of the leave year (at most 12)'
+                    .($pool ? ', credited on the '.app(EarnedLeaveAccrualService::class)->creditDayLabel().' of the following month' : '')
+                    .'; unused days carry forward and never lapse.',
             ],
             // The main paid-leave card: Earned Leave under V2, else CSL.
             'csl' => $csl,

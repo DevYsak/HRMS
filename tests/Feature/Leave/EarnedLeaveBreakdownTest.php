@@ -50,7 +50,9 @@ use Livewire\Livewire;
  */
 beforeEach(function () {
     Notification::fake();
-    config(['leave_provisioning.policy_engine_v2' => true]);
+    // These scenarios date monthly credits on the 1st of the following month (the
+    // rule until Dec 2026); the default 15th is covered by EarnedLeaveAccrualTest.
+    config(['leave_provisioning.policy_engine_v2' => true, 'leave_provisioning.earned_accrual_credit_day' => 1]);
     $this->travelTo(Carbon::parse('2026-11-15 10:00:00'));
     $this->year = LeaveYear::firstOrCreate(['starts_on' => '2026-07-01', 'ends_on' => '2027-06-30'], ['label' => '2026/27']);
     AttendanceSetting::query()->delete();

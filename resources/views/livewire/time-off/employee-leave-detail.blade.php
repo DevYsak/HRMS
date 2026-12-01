@@ -137,7 +137,7 @@
                             <div>
                                 <p class="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Monthly accrual</p>
                                 <dl class="space-y-1 text-xs text-zinc-600 dark:text-zinc-300" data-earned-accrual-info>
-                                    <div><dt class="inline text-zinc-500 dark:text-zinc-400">Monthly accrual:</dt> <dd class="inline font-semibold">{{ $fmt($bd['monthly_days']) }} day/month after each completed month ({{ $fmt($bd['generated_this_year']) }} of {{ $fmt($bd['annual_entitlement']) }} this year)</dd></div>
+                                    <div><dt class="inline text-zinc-500 dark:text-zinc-400">Monthly accrual:</dt> <dd class="inline font-semibold">{{ $fmt($bd['monthly_days']) }} day/month, credited on the {{ $bd['credit_day'] }} of the following month ({{ $fmt($bd['generated_this_year']) }} of {{ $fmt($bd['annual_entitlement']) }} this year)</dd></div>
                                     <div><dt class="inline text-zinc-500 dark:text-zinc-400">Leave year:</dt> <dd class="inline font-semibold">{{ $date($bd['year']['starts_on']) }} – {{ $date($bd['year']['ends_on']) }}</dd></div>
                                     <div data-next-credit><dt class="inline text-zinc-500 dark:text-zinc-400">Next eligible credit:</dt> <dd class="inline font-semibold">{{ $bd['next_credit'] ? $date($bd['next_credit']['date']).' · +'.$fmt($bd['next_credit']['days']).' for '.\Illuminate\Support\Carbon::parse($bd['next_credit']['month'].'-01')->format('F Y') : 'None scheduled' }}</dd></div>
                                     @if($bd['forecast'])

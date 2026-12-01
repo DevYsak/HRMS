@@ -279,7 +279,7 @@ class LeaveHrHistoryReconciliationService
             'charged_elsewhere_label' => $activity['charged_elsewhere_label'],
         ] + $row;
         // The HR credit stands for July and August; every month completed
-        // since is due one day (credited on the 1st of the next month).
+        // since is due one day (credited on the 15th of the next month).
         if ($hr !== null && $covered !== null) {
             $row['accrual_due'] = $this->dueMonths($employee, $year, $covered, $asOf ?? Carbon::now());
             $row['accrual_missing'] = array_values(array_filter($row['accrual_due'],
@@ -848,9 +848,10 @@ class LeaveHrHistoryReconciliationService
         $lastDay = $employee->exitRecord?->last_working_day ? Carbon::parse($employee->exitRecord->last_working_day)->startOfDay() : null;
         $today = $asOf->copy()->startOfDay();
         $yearEnd = Carbon::parse($year->ends_on)->startOfDay();
+        $accrual = app(EarnedLeaveAccrualService::class);
         $due = [];
 
-        while ($month->copy()->endOfMonth()->lt($today) && $month->lte($yearEnd) && count($covered) + count($due) < 12) {
+        while ($month->lte($yearEnd) && $accrual->creditDate($month->format('Y-m'), $year)->lte($today) && count($covered) + count($due) < 12) {
             $end = $month->copy()->endOfMonth()->startOfDay();
             if ($lastDay !== null && $lastDay->lt($end)) {
                 break;

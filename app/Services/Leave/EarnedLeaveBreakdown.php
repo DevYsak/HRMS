@@ -36,7 +36,6 @@ class EarnedLeaveBreakdown
         private readonly LeaveBalanceCalculator $calculator,
         private readonly LeaveBalanceSource $sources,
         private readonly EarnedLeaveAccrualService $accrual,
-        private readonly ConexusCslAccrualService $months,
     ) {}
 
     /**
@@ -118,6 +117,7 @@ class EarnedLeaveBreakdown
             'historical_used' => $historical + 0.0,
             'portal_used' => round($lines['used'] - $historical, 2),
             'monthly_days' => EarnedLeaveAccrualService::MONTHLY_DAYS,
+            'credit_day' => $this->accrual->creditDayLabel(),
             'annual_entitlement' => EarnedLeaveAccrualService::ANNUAL_DAYS,
             'monthly_credits' => count($credited),
             'generated_this_year' => $generated,
@@ -127,7 +127,7 @@ class EarnedLeaveBreakdown
             'accrual_reason' => $plan['reason'],
             'next_credit' => $next === null ? null : [
                 'month' => $next,
-                'date' => $this->months->monthEnd($next)->addDay()->toDateString(),
+                'date' => $this->accrual->creditDate($next, $year)->toDateString(),
                 'days' => EarnedLeaveAccrualService::MONTHLY_DAYS,
             ],
             // Year end, if no more leave is taken: today's total plus the

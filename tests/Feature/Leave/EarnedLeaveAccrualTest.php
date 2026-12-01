@@ -15,6 +15,7 @@ use App\Models\LeaveYear;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\Leave\EarnedLeaveAccrualService as Accrual;
+use App\Services\Leave\EarnedLeaveBreakdown;
 use App\Services\Leave\EnsureEmployeeLeaveBalancesService;
 use App\Services\Leave\LeaveAccrualService;
 use App\Services\Leave\LeaveAccrualTransitionService;
@@ -29,9 +30,10 @@ use Illuminate\Support\Facades\Notification;
 
 /**
  * Leave V2 Earned Leave accrual: 1 day per COMPLETED month of the Jul–Jun
- * leave year (12 a year), the only entitlement source, idempotent per month,
- * catching up missed months, and never re-crediting months a migrated
- * opening already holds.
+ * leave year (12 a year), credited on the 15th of the following month (June's
+ * on 1 July, when the year closes), the only entitlement source, idempotent
+ * per month, catching up missed months, and never re-crediting months a
+ * migrated opening already holds.
  */
 beforeEach(function () {
     Notification::fake();
@@ -77,54 +79,115 @@ function eaRun(Employee $employee, string $asOf): array
 
 // ── A/B/C: months, reruns, catch-up and the year cap ─────────────────────────
 
-test('July earns nothing until it is complete; the first day lands effective 31 July', function () {
+test('July\'s day is credited on 15 August, effective that day — not on 1 August', function () {
     $employee = eaEmployee('EA-001');
 
     expect(eaRun($employee, '2026-07-31'))->toMatchArray(['status' => Accrual::NO_CHANGE, 'expected' => 0.0])
+        ->and(eaRun($employee, '2026-08-01'))->toMatchArray(['status' => Accrual::NO_CHANGE, 'expected' => 0.0])
+        ->and(eaRun($employee, '2026-08-14'))->toMatchArray(['status' => Accrual::NO_CHANGE, 'expected' => 0.0])
         ->and(eaAvailable($employee))->toEqual(0.0);
 
-    $done = eaRun($employee, '2026-08-01');
+    $done = eaRun($employee, '2026-08-15');
     $entry = LeaveLedgerEntry::where('employee_id', $employee->id)->where('leave_type_id', $this->earned->id)->sole();
 
     expect($done['status'])->toBe('CREDITED')
         ->and(eaAvailable($employee))->toEqual(1.0)
         ->and($entry->entry_type)->toBe(LeaveLedgerEntry::TYPE_ACCRUAL)
         ->and($entry->idempotency_key)->toBe("earned-accrual:{$employee->id}:{$this->year->id}:2026-07")
-        ->and($entry->effective_date->toDateString())->toBe('2026-07-31')
+        ->and($entry->effective_date->toDateString())->toBe('2026-08-15')
+        ->and($entry->meta['month'])->toBe('2026-07')
         ->and($entry->created_by)->toBeNull()
         ->and($entry->meta['actor'])->toBe('system:manual');
 });
 
 test('running again adds nothing; a missed run catches up every completed month once', function () {
     $employee = eaEmployee('EA-002');
-    eaRun($employee, '2026-08-01');
-    expect(eaRun($employee, '2026-08-01')['status'])->toBe(Accrual::NO_CHANGE)
+    eaRun($employee, '2026-08-15');
+    expect(eaRun($employee, '2026-08-15')['status'])->toBe(Accrual::NO_CHANGE)
         ->and(eaAvailable($employee))->toEqual(1.0);
 
-    // September and October runs were missed: November catches up Aug–Oct.
-    expect(eaRun($employee, '2026-11-02')['due_months'])->toBe(['2026-08', '2026-09', '2026-10'])
+    // The September and October runs were missed: 16 November catches up Aug–Oct.
+    expect(eaRun($employee, '2026-11-16')['due_months'])->toBe(['2026-08', '2026-09', '2026-10'])
         ->and(eaAvailable($employee))->toEqual(4.0);
-    expect(eaRun($employee, '2026-11-02')['status'])->toBe(Accrual::NO_CHANGE)
+    expect(eaRun($employee, '2026-11-16')['status'])->toBe(Accrual::NO_CHANGE)
         ->and(LeaveLedgerEntry::where('employee_id', $employee->id)->where('leave_type_id', $this->earned->id)->count())->toBe(4);
 });
 
-test('the year accrues 12 at most: 11 by June, the 12th when June completes', function () {
+test('the year accrues 12 at most: 11 by 15 June, June\'s day when the year closes on 1 July', function () {
     $employee = eaEmployee('EA-003');
+
+    eaRun($employee, '2027-06-14');
+    expect(eaAvailable($employee))->toEqual(10.0);
 
     eaRun($employee, '2027-06-15');
     expect(eaAvailable($employee))->toEqual(11.0);
 
     eaRun($employee, '2027-07-01');
-    expect(eaAvailable($employee))->toEqual(12.0);
+    $june = LeaveLedgerEntry::where('employee_id', $employee->id)->where('idempotency_key', "earned-accrual:{$employee->id}:{$this->year->id}:2027-06")->sole();
+    expect(eaAvailable($employee))->toEqual(12.0)
+        ->and($june->effective_date->toDateString())->toBe('2027-06-30');
 
     expect(app(Accrual::class)->planFor($employee->fresh(), $this->year, Carbon::parse('2027-09-01'))['status'])->toBe(Accrual::NO_CHANGE)
         ->and(eaAvailable($employee))->toEqual(12.0);
 });
 
+test('December: November\'s day moves to 15 December, and anyone credited on 1 December is never credited twice', function () {
+    $early = eaEmployee('EA-011');
+    $waiting = eaEmployee('EA-012');
+
+    // Under the old rule (credited on the 1st) EA-011 already had November's day on 1 December.
+    config(['leave_provisioning.earned_accrual_credit_day' => 1]);
+    expect(eaRun($early, '2026-12-01')['due_months'])->toBe(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11']);
+    config(['leave_provisioning.earned_accrual_credit_day' => 15]);
+    eaRun($waiting, '2026-11-15');
+
+    // 1–14 December: nothing more for anyone.
+    expect(eaRun($waiting, '2026-12-01')['status'])->toBe(Accrual::NO_CHANGE)
+        ->and(eaRun($waiting, '2026-12-14')['status'])->toBe(Accrual::NO_CHANGE)
+        ->and(eaAvailable($waiting))->toEqual(4.0);
+
+    // 15 December: November for the one still waiting; nothing for the one already credited.
+    expect(eaRun($waiting, '2026-12-15')['due_months'])->toBe(['2026-11'])
+        ->and(eaRun($early, '2026-12-15')['status'])->toBe(Accrual::NO_CHANGE)
+        ->and(eaAvailable($waiting))->toEqual(5.0)
+        ->and(eaAvailable($early))->toEqual(5.0);
+
+    // Both get December's day on 15 January, and the screens say so.
+    $this->travelTo(Carbon::parse('2026-12-20 10:00:00'));
+    foreach ([$early, $waiting] as $employee) {
+        expect(app(EarnedLeaveBreakdown::class)->for($employee->fresh(), $this->year))
+            ->toMatchArray(['credit_day' => '15th'])
+            ->and(app(EarnedLeaveBreakdown::class)->for($employee->fresh(), $this->year)['next_credit'])->toMatchArray(['month' => '2026-12', 'date' => '2027-01-15']);
+    }
+    expect(eaRun($early, '2027-01-14')['status'])->toBe(Accrual::NO_CHANGE)
+        ->and(eaRun($early, '2027-01-15')['due_months'])->toBe(['2026-12'])
+        ->and(eaAvailable($early))->toEqual(6.0);
+});
+
+test('the credit day comes from config, limited to the 1st–28th', function () {
+    $accrual = app(Accrual::class);
+
+    expect($accrual->creditDay())->toBe(15)
+        ->and($accrual->creditDayLabel())->toBe('15th')
+        ->and($accrual->creditDate('2026-11', $this->year)->toDateString())->toBe('2026-12-15')
+        ->and($accrual->creditDate('2027-01', $this->year)->toDateString())->toBe('2027-02-15')
+        ->and($accrual->creditDate('2027-06', $this->year)->toDateString())->toBe('2027-07-01')
+        ->and($accrual->effectiveDate('2027-06', $this->year)->toDateString())->toBe('2027-06-30');
+
+    config(['leave_provisioning.earned_accrual_credit_day' => 31]);
+    expect($accrual->creditDay())->toBe(28)
+        ->and($accrual->creditDate('2027-01', $this->year)->toDateString())->toBe('2027-02-28');
+    config(['leave_provisioning.earned_accrual_credit_day' => 2]);
+    expect($accrual->creditDayLabel())->toBe('2nd');
+    config(['leave_provisioning.earned_accrual_credit_day' => 0]);
+    expect($accrual->creditDay())->toBe(1)
+        ->and($accrual->creditDayLabel())->toBe('1st');
+});
+
 test('joining and leaving mid-year: only months worked to their end are earned', function () {
     // Joined 20 Sep (after the 15th): September is not earned under the half-month rule.
     $joiner = eaEmployee('EA-004', '2026-09-20');
-    expect(app(Accrual::class)->planFor($joiner->fresh(), $this->year, Carbon::parse('2026-12-01'))['due_months'])->toBe(['2026-10', '2026-11']);
+    expect(app(Accrual::class)->planFor($joiner->fresh(), $this->year, Carbon::parse('2026-12-15'))['due_months'])->toBe(['2026-10', '2026-11']);
 
     // Leaving 15 Oct: October is not completed.
     $leaver = eaEmployee('EA-005', '2024-01-10', ['status' => 'notice_period']);
@@ -184,18 +247,18 @@ test('a migrated employee waits for an explicit start date (suggested, never inf
     expect($migrated['status'])->toBe(LeaveV2MigrationService::MIGRATED)
         ->and(eaAvailable($employee))->toEqual(2.0);
 
-    $this->travelTo(Carbon::parse('2026-11-02 01:00:00'));
-    $row = app(Accrual::class)->planFor($employee->fresh(), $this->year, Carbon::parse('2026-11-02'));
+    $this->travelTo(Carbon::parse('2026-11-15 01:00:00'));
+    $row = app(Accrual::class)->planFor($employee->fresh(), $this->year, Carbon::parse('2026-11-15'));
     // Its CSL held Jul–Sep: October is suggested, but nothing is credited until HR sets it.
     expect($row)->toMatchArray(['status' => Accrual::REVIEW, 'transition' => null, 'suggested_start' => '2026-10-01', 'due_months' => []]);
 
     app(LeaveAccrualTransitionService::class)->set($employee, '2026-10-01', 'Migration held Jul–Sep', $this->hr);
-    $row = app(Accrual::class)->planFor($employee->fresh(), $this->year, Carbon::parse('2026-11-02'));
+    $row = app(Accrual::class)->planFor($employee->fresh(), $this->year, Carbon::parse('2026-11-15'));
     expect($row)->toMatchArray(['status' => Accrual::READY, 'transition' => '2026-10-01', 'due_months' => ['2026-10']]);
 
     app(Accrual::class)->apply($row);
     expect(eaAvailable($employee))->toEqual(3.0)
-        ->and(app(Accrual::class)->planFor($employee->fresh(), $this->year, Carbon::parse('2026-11-02'))['status'])->toBe(Accrual::NO_CHANGE);
+        ->and(app(Accrual::class)->planFor($employee->fresh(), $this->year, Carbon::parse('2026-11-15'))['status'])->toBe(Accrual::NO_CHANGE);
 });
 
 test('before the switch, an employee awaiting migration is never accrued', function () {
@@ -210,7 +273,7 @@ test('before the switch, an employee awaiting migration is never accrued', funct
 
 test('the preview writes nothing; --apply credits READY employees and audits the run', function () {
     $employee = eaEmployee('EA-010');
-    $this->travelTo(Carbon::parse('2026-10-01 00:20:00'));
+    $this->travelTo(Carbon::parse('2026-10-15 00:20:00'));
     $counts = fn () => [LeaveLedgerEntry::count(), AuditLog::where('event', 'LEAVE_EARNED_ACCRUED')->count(), LeaveYear::count()];
     $before = $counts();
 
@@ -226,11 +289,11 @@ test('the preview writes nothing; --apply credits READY employees and audits the
     expect(eaAvailable($employee))->toEqual(3.0);
 });
 
-test('the monthly schedule runs the accrual only when it is switched on', function () {
+test('the schedule runs the accrual daily (credits fall due on the 15th) only when it is switched on', function () {
     $event = collect(app(Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'leave:accrue-earned --apply'));
 
     expect($event)->not->toBeNull()
-        ->and($event->expression)->toBe('20 0 1 * *');
+        ->and($event->expression)->toBe('20 0 * * *');
 
     config(['leave_provisioning.earned_accrual_enabled' => false]);
     expect($event->filtersPass(app()))->toBeFalse();

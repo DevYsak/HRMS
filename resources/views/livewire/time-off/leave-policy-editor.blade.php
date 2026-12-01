@@ -119,7 +119,7 @@
                             @error('earned.accrual_amount')<p class="mt-2 text-xs text-rose-600">{{ $message }}</p>@enderror
                             @error('earned.carry_forward_expiry_months')<p class="mt-2 text-xs text-rose-600">{{ $message }}</p>@enderror
                             <p class="mt-3 text-xs text-zinc-500 dark:text-zinc-400" data-earned-model>
-                                Leave V2: 12 days a year, accrued 1 day per completed month (Jul–Jun) by <code>leave:accrue-earned</code> — never granted up front.
+                                Leave V2: 12 days a year, accrued 1 day per completed month (Jul–Jun), credited on the {{ app(\App\Services\Leave\EarnedLeaveAccrualService::class)->creditDayLabel() }} of the following month by <code>leave:accrue-earned</code> — never granted up front.
                                 @if($earned['carry_forward_enabled'] && $earned['carry_forward_max_days'] === '')
                                     <span class="font-semibold text-amber-700 dark:text-amber-300">Carry forward is on with no maximum: the year-end rollover will stop until the company limit is set.</span>
                                 @endif

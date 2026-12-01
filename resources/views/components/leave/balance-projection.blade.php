@@ -71,7 +71,7 @@
     </dl>
 
     @if($p['expected_accrual'] > 0)
-        <p class="text-xs text-zinc-500 dark:text-zinc-400">The paid days are deducted once, on approval. Until the expected accrual is credited (on the 1st of each following month), today's balance can show below zero by those days.</p>
+        <p class="text-xs text-zinc-500 dark:text-zinc-400">The paid days are deducted once, on approval. Until the expected accrual is credited (on the {{ app(\App\Services\Leave\EarnedLeaveAccrualService::class)->creditDayLabel() }} of each following month), today's balance can show below zero by those days.</p>
     @endif
     @if($p['accrual_note'])
         <p class="text-xs text-amber-700 dark:text-amber-300" data-accrual-note>{{ $p['accrual_note'] }}</p>

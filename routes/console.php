@@ -271,13 +271,14 @@ Schedule::command('leave:conexus-csl-accrual --apply')
     ->withoutOverlapping()
     ->runInBackground();
 
-// Leave V2 Earned Leave — 1 day per completed month, effective its last day.
-// 00:20 on the 1st: after the month ends and before the 1 July rollover
-// (01:30), so June's day is in the finishing year when it is carried
-// forward. Idempotent; NEEDS REVIEW / BLOCKED rows are reported, never
+// Leave V2 Earned Leave — 1 day per completed month, credited on the 15th of
+// the following month (leave_provisioning.earned_accrual_credit_day); June's
+// day on 1 July, before the rollover (01:30), so it is carried forward. Runs
+// daily at 00:20: each month is credited once (idempotent), and a missed run
+// is caught up the next day. NEEDS REVIEW / BLOCKED rows are reported, never
 // guessed. Scheduled only when explicitly enabled (earned_accrual_enabled).
 Schedule::command('leave:accrue-earned --apply')
-    ->monthlyOn(1, '00:20')
+    ->dailyAt('00:20')
     ->when(fn () => (bool) config('leave_provisioning.earned_accrual_enabled'))
     ->withoutOverlapping()
     ->runInBackground();

@@ -18,8 +18,12 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Leave V2 Earned Leave accrual: 1 day for every COMPLETED month of the
- * Jul–Jun leave year (12 a year), credited on the ledger effective the last
- * day of the month — the only source of Earned Leave entitlement.
+ * Jul–Jun leave year (12 a year) — the only source of Earned Leave
+ * entitlement. A month's day is credited on the 15th of the following month
+ * (creditDate(); the day is config leave_provisioning.earned_accrual_credit_day),
+ * so November's day arrives on 15 December. The leave year's final month is
+ * the exception: June's day is credited when the year closes (1 July, before
+ * the rollover), so it is carried forward with the rest of the year.
  *
  * Every month has a deterministic key
  * (earned-accrual:{employee}:{leave_year}:{YYYY-MM}), so running it any
@@ -54,6 +58,9 @@ class EarnedLeaveAccrualService
     public const ANNUAL_DAYS = 12.0;
 
     public const MONTHLY_DAYS = 1.0;
+
+    /** The day of the following month a month's credit is due, unless configured otherwise. */
+    public const CREDIT_DAY = 15;
 
     /** Statuses whose completed months can still be earned (a leaver needs a last working day). */
     private const LEFT = ['resigned', 'terminated', 'absconded', 'inactive', 'archived'];
@@ -218,7 +225,7 @@ class EarnedLeaveAccrualService
         }
 
         $row['eligible_months'] = array_values($eligible);
-        $expected = array_values(array_filter($eligible, fn (string $m) => $this->months->monthEnd($m)->lt($asOf)));
+        $expected = array_values(array_filter($eligible, fn (string $m) => $this->creditDate($m, $year)->lte($asOf)));
         $row['expected_months'] = $expected;
         $row['expected'] = round(count($expected) * self::MONTHLY_DAYS, 2);
 
@@ -280,7 +287,7 @@ class EarnedLeaveAccrualService
 
             $entryIds = [];
             foreach ($row['due_months'] as $month) {
-                $entry = $this->ledger->credit($balance->fresh(), LeaveLedgerEntry::TYPE_ACCRUAL, self::MONTHLY_DAYS, $this->months->monthEnd($month),
+                $entry = $this->ledger->credit($balance->fresh(), LeaveLedgerEntry::TYPE_ACCRUAL, self::MONTHLY_DAYS, $this->effectiveDate($month, $year),
                     $this->keyFor($employee, $year, $month), [
                         'source_type' => self::SOURCE_TYPE,
                         'reason' => 'Earned Leave accrual for '.Carbon::parse($month.'-01')->format('F Y'),
@@ -339,6 +346,43 @@ class EarnedLeaveAccrualService
 
         return $what.'. Set "Monthly Accrual Starts From" — the balance stays as it is and accrual begins from that date.'
             .($suggested ? " (The migration's CSL credits suggest {$suggested}.)" : '');
+    }
+
+    /** The day of the month credits are due on: 15 unless configured otherwise (1–28). */
+    public function creditDay(): int
+    {
+        return max(1, min(28, (int) config('leave_provisioning.earned_accrual_credit_day', self::CREDIT_DAY)));
+    }
+
+    /** The credit day in words, e.g. "15th". */
+    public function creditDayLabel(): string
+    {
+        $day = $this->creditDay();
+        $suffix = in_array($day % 100, [11, 12, 13], true) ? 'th' : (['th', 'st', 'nd', 'rd'][$day % 10] ?? 'th');
+
+        return $day.$suffix;
+    }
+
+    /**
+     * When a completed month's day is due: the credit day of the following
+     * month — or, for the leave year's final month, the day after the year
+     * ends, so it is credited before the rollover carries the year forward.
+     */
+    public function creditDate(string $month, LeaveYear $year): Carbon
+    {
+        $due = Carbon::parse($month.'-01')->addMonthNoOverflow()->day($this->creditDay())->startOfDay();
+        $close = Carbon::parse($year->ends_on)->addDay()->startOfDay();
+
+        return $due->gt($close) ? $close : $due;
+    }
+
+    /** The ledger date of a month's credit: its credit date, never after the leave year ends. */
+    public function effectiveDate(string $month, LeaveYear $year): Carbon
+    {
+        $end = Carbon::parse($year->ends_on)->startOfDay();
+        $due = $this->creditDate($month, $year);
+
+        return $due->gt($end) ? $end : $due;
     }
 
     public function keyFor(Employee $employee, LeaveYear $year, string $month): string

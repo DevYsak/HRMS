@@ -19,20 +19,22 @@ use Illuminate\Support\Collection;
  *   Balance today       credits − leave already taken (the ledger), with
  *                       leave approved for later dates added back: it is
  *                       booked at its own start date below, never twice
- *   + Expected accrual  Earned Leave months completed BEFORE the leave starts
- *                       and not yet credited — exactly the months the monthly
- *                       job will credit (EarnedLeaveAccrualService::planFor:
- *                       Monthly Accrual Starts From, joining date, last
- *                       working day, the 12-day cap, the leave year). The
- *                       month the leave falls in never counts.
+ *   + Expected accrual  Earned Leave months not yet credited whose credit is
+ *                       due on or before the leave starts (the 15th of the
+ *                       following month, EarnedLeaveAccrualService::creditDate)
+ *                       — exactly the months the monthly job will credit by
+ *                       then (planFor: Monthly Accrual Starts From, joining
+ *                       date, last working day, the 12-day cap, the leave
+ *                       year). The month the leave falls in never counts.
  *   − Bookings          every other approved or pending paid request in the
  *                       leave year, each at its own start date (a past-dated
  *                       pending request at today)
  *
  * Checked date by date: at this request's start, and at the start of every
  * later booking, what has been earned by then must cover everything booked by
- * then (plus the policy's negative-balance limit). So a December request can
- * use October and November accrual, and a later booking can rely on later
+ * then (plus the policy's negative-balance limit). So a request from 15
+ * December can use October and November accrual (November's day is credited
+ * that morning), one on 10 December only October's; a later booking can rely on later
  * accrual — but nothing is ever promised twice. "capacity" is the most paid
  * days this request can take.
  *
@@ -83,7 +85,8 @@ class LeaveBalanceProjection
         $checkpoints = collect([$from])->merge($bookings->pluck('at')->filter(fn (Carbon $at) => $at->gt($from)))
             ->unique(fn (Carbon $at) => $at->toDateString())->sortBy(fn (Carbon $at) => $at->toDateString())->values();
         [$accrual, $note] = $this->accrual($employee, $balanceType, $year, $checkpoints->last());
-        $earnedBy = fn (Carbon $at) => round($balanceToday + count(array_filter($accrual, fn (string $m) => $this->monthEnd($m)->lt($at))) * EarnedLeaveAccrualService::MONTHLY_DAYS, 2);
+        $creditedBy = fn (string $m, Carbon $at) => app(EarnedLeaveAccrualService::class)->creditDate($m, $year)->lte($at);
+        $earnedBy = fn (Carbon $at) => round($balanceToday + count(array_filter($accrual, fn (string $m) => $creditedBy($m, $at))) * EarnedLeaveAccrualService::MONTHLY_DAYS, 2);
         $bookedBy = fn (Carbon $at) => round((float) $bookings->filter(fn (array $b) => $b['at']->lte($at))->sum('paid_days'), 2);
         $limit = round((float) ($this->rules->settings($employee, $balanceType, $start)['negative_balance_limit'] ?? 0), 2);
 
@@ -98,7 +101,7 @@ class LeaveBalanceProjection
                 $limitedBy = $bookings->first(fn (array $b) => $b['at']->isSameDay($at));
             }
         }
-        $expected = array_values(array_filter($accrual, fn (string $m) => $this->monthEnd($m)->lt($from)));
+        $expected = array_values(array_filter($accrual, fn (string $m) => $creditedBy($m, $from)));
 
         return [
             'balance_type_id' => $balanceType->id,
@@ -202,10 +205,5 @@ class LeaveBalanceProjection
             $n($p['booked_by_start']),
             $p['kept_for_later'] > self::EPSILON ? ' − '.$n($p['kept_for_later']).' kept for your leave on '.Carbon::parse($p['limited_by']['start_date'] ?? $p['start'])->format('d M Y') : '',
             $n(round($p['available_at_start'] - $p['kept_for_later'], 2)));
-    }
-
-    private function monthEnd(string $month): Carbon
-    {
-        return Carbon::parse($month.'-01')->endOfMonth()->startOfDay();
     }
 }
