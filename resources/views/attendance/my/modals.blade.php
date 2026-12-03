@@ -174,9 +174,7 @@
                             @php [$label, $rowTone, $chip, $icon, $iconTone] = $trackStyle[$row['state']] ?? $trackStyle['counted']; @endphp
                             <li class="flex items-center gap-2 rounded-lg border-l-4 px-3 py-1.5 text-xs {{ $rowTone }}" data-trail-state="{{ $row['state'] }}">
                                 <flux:icon :icon="$icon" variant="micro" class="size-3.5 shrink-0 {{ $iconTone }}" />
-                                <span class="w-20 shrink-0 font-black tabular-nums text-zinc-900 dark:text-white">
-                                    @if($row['time']){{ $row['time'] }}<span class="text-[10px] font-semibold text-zinc-400">:{{ $row['seconds'] }}</span>@else — @endif
-                                </span>
+                                <span class="w-24 shrink-0 whitespace-nowrap font-black tabular-nums text-zinc-900 dark:text-white">{{ $row['exact'] ?? '—' }}</span>
                                 <span class="min-w-0">
                                     <span class="font-semibold text-zinc-800 dark:text-zinc-100">{{ $row['title'] }}</span>
                                     <span class="block truncate text-[10px] text-zinc-500 dark:text-zinc-400" title="{{ $row['note'] }}">{{ $row['note'] }}</span>

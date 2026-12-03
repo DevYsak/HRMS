@@ -204,9 +204,11 @@ trait ShowsTodayActivity
      * direction is never shown as the truth), web punches, break start / end
      * from today's break logs, the nightly auto checkout and regularised
      * punches — plus the live-clock state. Empty when nothing happened today.
+     * Each punch after the first also carries `gap`: the time since the one
+     * before it and where it was spent.
      *
      * @param  array<string, mixed>  $ctx  from todayContext()
-     * @return array{events: array<int, array<string, mixed>>, state: string, clock_start_ms: ?int, since: ?string}
+     * @return array{events: array<int, array<string, mixed>>, state: string, clock_start_ms: ?int, since: ?string, total: ?array{since: string, elapsed: string, outside: ?string}, shift_end: ?string}
      */
     protected function todayActivity(array $ctx): array
     {
@@ -215,7 +217,7 @@ trait ShowsTodayActivity
         $fmt = fn (int $ms, string $format) => Carbon::createFromTimestampMs($ms, $tz)->format($format);
         // Every time on the strip — punches, breaks, missed punches, auto
         // checkout — on the same 12-hour clock, so no card reads 14:05 beside 02:05 PM.
-        $clock = fn (?int $ms) => $ms ? $fmt($ms, 'h:i A') : '—';
+        $clock = fn (int $ms) => $fmt($ms, 'h:i A');
 
         // Approved regularisation for today (the employee's own — reason and approver are theirs to see).
         $regularisation = AttendanceRegularisation::with('reviewer')
@@ -278,6 +280,7 @@ trait ShowsTodayActivity
                 'kind' => $kind,
                 'time' => $clock((int) $node['ts_ms']),
                 'title' => $isException ? 'Exception '.($isIn ? 'IN' : 'OUT') : ($isReg ? 'Regularised '.($isIn ? 'IN' : 'OUT') : $methodTitle.' '.($isIn ? 'IN' : 'OUT')),
+                'then' => $isIn ? 'inside' : 'outside',
                 'badge' => $isException ? 'EXC' : ($isReg ? 'REG' : ($isIn ? 'IN' : 'OUT')),
                 'details' => $details,
             ];
@@ -291,14 +294,14 @@ trait ShowsTodayActivity
         if ($events === [] && $att?->check_in) {
             $events[] = [
                 'ts' => $att->check_in->getTimestampMs(), 'kind' => 'in', 'time' => $clock($att->check_in->getTimestampMs()),
-                'title' => 'Web IN', 'badge' => 'IN',
+                'title' => 'Web IN', 'badge' => 'IN', 'then' => 'inside',
                 'details' => ['Event' => 'Web clock-in', 'Time' => $att->check_in->format('h:i:s A'), 'Effective event' => 'IN', 'Source' => ucfirst((string) ($att->check_in_method ?: 'web'))],
             ];
             $firstInIndex = 0;
             if ($att->check_out && ! $ctx['autoClosed']) {
                 $events[] = [
                     'ts' => $att->check_out->getTimestampMs(), 'kind' => 'out', 'time' => $clock($att->check_out->getTimestampMs()),
-                    'title' => 'Web OUT', 'badge' => 'OUT',
+                    'title' => 'Web OUT', 'badge' => 'OUT', 'then' => 'outside',
                     'details' => ['Event' => 'Web clock-out', 'Time' => $att->check_out->format('h:i:s A'), 'Effective event' => 'OUT', 'Source' => ucfirst((string) ($att->check_out_method ?: 'web'))],
                 ];
             }
@@ -313,13 +316,13 @@ trait ShowsTodayActivity
             foreach (BreakLog::where('attendance_id', $att->id)->orderBy('break_start')->get() as $break) {
                 $events[] = [
                     'ts' => $break->break_start->getTimestampMs(), 'kind' => 'break_start', 'time' => $clock($break->break_start->getTimestampMs()),
-                    'title' => 'Break Start', 'badge' => 'BREAK',
+                    'title' => 'Break Start', 'badge' => 'BREAK', 'then' => 'break',
                     'details' => ['Event' => 'Break started', 'Time' => $break->break_start->format('h:i:s A'), 'Note' => 'Breaks are shown for information and never deducted from worked time'],
                 ];
                 if ($break->break_end) {
                     $events[] = [
                         'ts' => $break->break_end->getTimestampMs(), 'kind' => 'break_end', 'time' => $clock($break->break_end->getTimestampMs()),
-                        'title' => 'Break End', 'badge' => 'BREAK',
+                        'title' => 'Break End', 'badge' => 'BREAK', 'then' => 'inside',
                         'details' => ['Event' => 'Break ended', 'Time' => $break->break_end->format('h:i:s A'), 'Duration' => (int) $break->duration_minutes.'m'],
                     ];
                 }
@@ -330,7 +333,7 @@ trait ShowsTodayActivity
         if ($ctx['autoClosed'] && $att?->check_out) {
             $events[] = [
                 'ts' => $att->check_out->getTimestampMs(), 'kind' => 'auto', 'time' => $clock($att->check_out->getTimestampMs()),
-                'title' => 'Auto Checkout', 'badge' => 'AUTO',
+                'title' => 'Auto Checkout', 'badge' => 'AUTO', 'then' => 'outside',
                 'details' => ['Event' => 'Auto checkout', 'Time' => $att->check_out->format('h:i:s A'), 'Effective event' => 'OUT', 'Source' => 'System', 'Note' => Attendance::AUTO_CHECKOUT_EXPLANATION],
             ];
         }
@@ -343,25 +346,23 @@ trait ShowsTodayActivity
                 'out' => 'Missed OUT',
                 default => 'Missed Check-out',
             };
-            $from = $clock(isset($missed['after_ms']) ? (int) $missed['after_ms'] : null);
-            $until = $clock(isset($missed['before_ms']) ? (int) $missed['before_ms'] : null);
             $events[] = [
                 'ts' => (int) ($missed['after_ms'] ?? 0) + 1,
                 'kind' => 'missed',
-                'time' => $missed['kind'] === 'checkout' ? 'After '.$from : $from.' – '.$until,
+                'time' => $missed['kind'] === 'checkout' ? 'After '.$missed['after'] : ($missed['after'] ?? '—').' – '.($missed['before'] ?? '—'),
                 'title' => $title,
                 'badge' => 'MISSED',
                 'details' => [
-                    'Event' => $missed['kind'] === 'checkout'
-                        ? 'No check-out after '.$from.(! empty($missed['auto_closed']) ? ' — the system closed the day' : '')
-                        : $title.' between '.$from.' and '.$until,
+                    'Event' => $missed['label'],
                     'Status' => $missed['resolved'] ? 'Regularised' : 'Not regularised yet',
                     'What to do' => $missed['resolved'] ? 'Nothing — HR approved the correction' : 'Request a regularisation so your hours are right',
                 ],
             ];
         }
 
+        $firstIn = $firstInIndex !== null ? $events[$firstInIndex]['time'] : null;
         usort($events, fn ($a, $b) => $a['ts'] <=> $b['ts']);
+        $events = $this->withGaps($events);
 
         $onBreak = $this->activeBreak !== null;
         $state = match (true) {
@@ -382,10 +383,58 @@ trait ShowsTodayActivity
             'state' => $state,
             'clock_start_ms' => $clockStart,
             'since' => $clockStart ? $clock((int) $clockStart) : null,
+            // First IN to the final OUT (to now while working), and the time out within it.
+            'total' => $firstIn !== null && $ctx['workedMin'] > 0 ? [
+                'since' => $firstIn,
+                'elapsed' => $this->gapLabel($ctx['workedMin']),
+                'outside' => $ctx['breakMin'] + $ctx['awayMin'] > 0 ? $this->gapLabel($ctx['breakMin'] + $ctx['awayMin']) : null,
+            ] : null,
+            'shift_end' => $state === 'working' && $ctx['shiftWindow'] ? Carbon::parse($this->shift->end_time)->format('h:i A') : null,
             // Punches missed this calendar month against the monthly allowance.
             'missed_month' => $this->missedMonthCount,
             'missed_allowance' => MissedPunchTracker::allowance(),
             'missed_status' => MissedPunchTracker::status($this->missedMonthCount),
         ];
+    }
+
+    /**
+     * The time from each punch to the next, shown between them: inside (after
+     * an IN), outside (after an OUT) or on a break. Two INs in a row are only
+     * a gap — the OUT between them was missed, so nobody knows which it was.
+     *
+     * @param  array<int, array<string, mixed>>  $events  in time order
+     * @return array<int, array<string, mixed>>
+     */
+    private function withGaps(array $events): array
+    {
+        $previous = null;
+        foreach ($events as $i => $event) {
+            if (! isset($event['then'])) {   // a missed punch is not a punch
+                continue;
+            }
+            if ($previous !== null) {
+                $minutes = intdiv($event['ts'] - $previous['ts'], 60000);
+                $repeated = $event['then'] === $previous['then'] && $event['kind'] !== 'break_end';
+                $events[$i]['gap'] = [
+                    'minutes' => $minutes,
+                    'label' => $this->gapLabel($minutes),
+                    'where' => $repeated ? 'gap' : $previous['then'],
+                    'range' => $previous['time'].' to '.$event['time'],
+                ];
+            }
+            $previous = $event;
+        }
+
+        return $events;
+    }
+
+    /** "<1m", "5m", "1h 05m". */
+    private function gapLabel(int $minutes): string
+    {
+        return match (true) {
+            $minutes < 1 => '<1m',
+            $minutes < 60 => $minutes.'m',
+            default => intdiv($minutes, 60).'h '.str_pad((string) ($minutes % 60), 2, '0', STR_PAD_LEFT).'m',
+        };
     }
 }

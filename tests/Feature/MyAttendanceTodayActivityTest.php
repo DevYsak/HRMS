@@ -219,6 +219,54 @@ test('the timeline scrolls inside its own track so a phone-width page never over
         ->and(substr_count($html, 'data-activity-event='))->toBe(10);
 });
 
+test('the time between each pair of punches is shown, with the total since the first IN', function () {
+    $employee = tactEmployee();
+    tactPunches($employee, '2026-10-12', [['09:00:00', 'face'], ['10:05:00', 'id_card'], ['10:12:00', 'face']]);
+
+    $html = Livewire::actingAs($employee->user)->test(AttendanceTracker::class)
+        ->assertSeeInOrder(['1h 05m', 'inside', '10:05 AM', 'ID Card OUT', '7m', 'outside', '10:12 AM', 'Face IN'])
+        ->assertSeeHtml('data-activity-gap="65" data-gap-where="inside"')
+        ->assertSeeHtml('data-activity-gap="7" data-gap-where="outside"')
+        ->assertSeeHtml('title="1h 05m inside — 09:00 AM to 10:05 AM"')
+        ->assertSeeInOrder(['Total time since 09:00 AM:', '3h 00m', 'outside', '7m'])   // 09:00 → now, 12:00
+        ->html();
+
+    // Nothing before the first punch, and none on the shift end still to come.
+    expect(substr_count($html, 'data-activity-gap='))->toBe(2);
+});
+
+test('two INs in a row show the time between them as a gap, neither inside nor outside', function () {
+    $employee = tactEmployee();
+    tactPunches($employee, '2026-10-12', [['09:00:00', 'face'], ['09:46:00', 'face'], ['10:46:30', 'id_card'], ['10:47:00', 'face']]);
+
+    $html = Livewire::actingAs($employee->user)->test(AttendanceTracker::class)
+        ->assertSeeHtml('data-activity-event="missed"')
+        ->assertSeeInOrder(['Missed OUT', '46m', 'gap', '09:46 AM', '1h 00m', 'inside', '10:46 AM', '&lt;1m', 'outside', '10:47 AM'], escape: false)
+        ->html();
+
+    expect(substr_count($html, 'data-activity-gap='))->toBe(3)
+        ->and(substr_count($html, 'data-gap-where="gap"'))->toBe(1);
+});
+
+test('the strip gets smaller as the day has more punches', function (int $punches, int $points, string $circle) {
+    $this->travelTo(Carbon::parse('2026-10-12 17:30:00'));
+    $employee = tactEmployee();
+    $at = Carbon::parse('2026-10-12 09:00:00');
+    tactPunches($employee, '2026-10-12', collect(range(0, $punches - 1))
+        ->map(fn (int $i) => [$at->copy()->addMinutes($i * 20)->format('H:i:s'), $i % 2 === 0 ? 'face' : 'id_card'])->all());
+
+    $html = Livewire::actingAs($employee->user)->test(AttendanceTracker::class)->html();
+
+    expect($html)->toContain('data-activity-points="'.$points.'"')
+        ->and($html)->toMatch('/data-activity-event="in".*?class="relative flex '.preg_quote($circle, '/').' /s');
+})->with([
+    'a few' => [4, 4, 'size-[47px]'],
+    'eight, with the shift end' => [7, 8, 'size-[43px]'],
+    'ten' => [10, 10, 'size-[39px]'],
+    'thirteen and the shift end' => [13, 14, 'size-[35px]'],
+    'a very busy day' => [20, 20, 'size-[31px]'],
+]);
+
 test('history filters narrow the rows live and clear back to the whole month', function () {
     $this->travelTo(Carbon::parse('2026-10-12 12:00:00'));
     $employee = tactEmployee();

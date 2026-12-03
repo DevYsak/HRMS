@@ -43,7 +43,18 @@
         default => null,
     };
     // While working, the shift end is shown as the next (not yet happened) point.
-    $shiftEnd = $state === 'working' && $shiftWindow ? trim(\Illuminate\Support\Str::after($shiftWindow, '–')) : null;
+    $shiftEnd = $activity['shift_end'] ?? null;
+    // The more points on the strip, the smaller each one is. Literal classes,
+    // so Tailwind builds them. `line` starts and ends at half an item's width
+    // and sits at half the circle's height.
+    $points = count($events) + ($shiftEnd ? 1 : 0);
+    $size = match (true) {
+        $points <= 6 => ['item' => 'w-[116px]', 'dot' => 'size-[47px]', 'ring' => 'ring-[5px]', 'icon' => 'size-[18px]', 'gap' => 'h-[47px]', 'line' => 'inset-x-[58px] top-[23px]', 'time' => 'text-[13px]'],
+        $points <= 8 => ['item' => 'w-[108px]', 'dot' => 'size-[43px]', 'ring' => 'ring-[5px]', 'icon' => 'size-4', 'gap' => 'h-[43px]', 'line' => 'inset-x-[54px] top-[21px]', 'time' => 'text-[13px]'],
+        $points <= 11 => ['item' => 'w-[100px]', 'dot' => 'size-[39px]', 'ring' => 'ring-4', 'icon' => 'size-4', 'gap' => 'h-[39px]', 'line' => 'inset-x-[50px] top-[19px]', 'time' => 'text-xs'],
+        $points <= 14 => ['item' => 'w-[92px]', 'dot' => 'size-[35px]', 'ring' => 'ring-4', 'icon' => 'size-3.5', 'gap' => 'h-[35px]', 'line' => 'inset-x-[46px] top-[17px]', 'time' => 'text-xs'],
+        default => ['item' => 'w-[86px]', 'dot' => 'size-[31px]', 'ring' => 'ring-[3px]', 'icon' => 'size-3.5', 'gap' => 'h-[31px]', 'line' => 'inset-x-[43px] top-[15px]', 'time' => 'text-[11px]'],
+    };
 @endphp
 
 @if($events !== [])
@@ -128,21 +139,30 @@
          @resize.window.debounce.150ms="sync()" data-activity-timeline>
         <div class="pointer-events-none absolute inset-y-0 left-0 z-10 w-14 bg-gradient-to-r from-white to-transparent transition-opacity dark:from-[#111A2E]" :class="left ? 'opacity-100' : 'opacity-0'" aria-hidden="true"></div>
         <div class="pointer-events-none absolute inset-y-0 right-0 z-10 w-14 bg-gradient-to-l from-white to-transparent transition-opacity dark:from-[#111A2E]" :class="right ? 'opacity-100' : 'opacity-0'" aria-hidden="true"></div>
-        <button type="button" x-show="left" x-cloak @click="go(-1)" class="absolute left-2 top-[34px] z-20 flex size-9 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 shadow-md transition hover:text-orange-600 dark:border-white/10 dark:bg-[#18233A] dark:text-slate-200" aria-label="Scroll to earlier activity"><flux:icon.chevron-left class="size-4" /></button>
-        <button type="button" x-show="right" x-cloak @click="go(1)" class="absolute right-2 top-[34px] z-20 flex size-9 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 shadow-md transition hover:text-orange-600 dark:border-white/10 dark:bg-[#18233A] dark:text-slate-200" aria-label="Scroll to later activity"><flux:icon.chevron-right class="size-4" /></button>
+        <button type="button" x-show="left" x-cloak @click="go(-1)" class="absolute left-2 top-[24px] z-20 flex size-9 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 shadow-md transition hover:text-orange-600 dark:border-white/10 dark:bg-[#18233A] dark:text-slate-200" aria-label="Scroll to earlier activity"><flux:icon.chevron-left class="size-4" /></button>
+        <button type="button" x-show="right" x-cloak @click="go(1)" class="absolute right-2 top-[24px] z-20 flex size-9 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 shadow-md transition hover:text-orange-600 dark:border-white/10 dark:bg-[#18233A] dark:text-slate-200" aria-label="Scroll to later activity"><flux:icon.chevron-right class="size-4" /></button>
 
-        <div x-ref="track" @scroll.debounce.50ms="sync()" class="snap-x overflow-x-auto overscroll-x-contain pb-2 pt-1 [scrollbar-width:thin] motion-safe:scroll-smooth" tabindex="0" role="region" aria-label="Today's activity timeline, scroll horizontally" data-activity-track>
+        <div x-ref="track" @scroll.debounce.50ms="sync()" class="snap-x overflow-x-auto overscroll-x-contain pb-2 pt-2 [scrollbar-width:thin] motion-safe:scroll-smooth" tabindex="0" role="region" aria-label="Today's activity timeline, scroll horizontally" data-activity-track>
             <div class="relative mx-auto w-max">
                 {{-- The line joining the nodes (centre of the first to centre of the last). --}}
-                <div class="pointer-events-none absolute left-16 right-16 top-[26px] h-0.5 rounded-full bg-gradient-to-r from-emerald-200 via-orange-200 to-sky-200 dark:from-emerald-500/30 dark:via-orange-500/30 dark:to-sky-500/30" aria-hidden="true"></div>
-                <ol class="relative flex" data-activity-events>
+                <div class="pointer-events-none absolute {{ $size['line'] }} h-0.5 rounded-full bg-gradient-to-r from-emerald-200 via-orange-200 to-sky-200 dark:from-emerald-500/30 dark:via-orange-500/30 dark:to-sky-500/30" aria-hidden="true"></div>
+                <ol class="relative flex" data-activity-events data-activity-points="{{ $points }}">
                     @foreach($events as $event)
                         @php $style = $kindStyle[$event['kind']] ?? $kindStyle['in']; @endphp
-                        <li class="group relative flex w-32 shrink-0 snap-start flex-col items-center px-1 text-center" data-activity-event="{{ $event['kind'] }}" wire:key="activity-{{ $event['kind'] }}-{{ $event['ts'] }}">
+                        <li class="group relative flex {{ $size['item'] }} shrink-0 snap-start flex-col items-center px-1 text-center" data-activity-event="{{ $event['kind'] }}" wire:key="activity-{{ $event['kind'] }}-{{ $event['ts'] }}">
+                            {{-- Time since the previous punch, on the line between the two. --}}
+                            @isset($event['gap'])
+                                <span class="absolute left-0 top-0 z-10 flex {{ $size['gap'] }} -translate-x-1/2 flex-col items-center justify-center gap-1 whitespace-nowrap text-[11px] leading-none"
+                                      title="{{ $event['gap']['label'] }} {{ $event['gap']['where'] === 'gap' ? 'between two punches of the same kind' : $event['gap']['where'] }} — {{ $event['gap']['range'] }}"
+                                      data-activity-gap="{{ $event['gap']['minutes'] }}" data-gap-where="{{ $event['gap']['where'] }}">
+                                    <span class="font-bold tabular-nums text-orange-600 dark:text-orange-400">{{ $event['gap']['label'] }}</span>
+                                    <span class="text-zinc-500 dark:text-slate-400">{{ $event['gap']['where'] }}</span>
+                                </span>
+                            @endisset
                             <flux:tooltip position="bottom">
-                                <button type="button" class="relative flex size-[52px] items-center justify-center rounded-full shadow-sm ring-[6px] transition focus:outline-none focus-visible:ring-orange-400 motion-safe:group-hover:scale-105 {{ $style['dot'] }}"
+                                <button type="button" class="relative flex {{ $size['dot'] }} items-center justify-center rounded-full shadow-sm {{ $size['ring'] }} transition focus:outline-none focus-visible:ring-orange-400 motion-safe:group-hover:scale-105 {{ $style['dot'] }}"
                                         aria-label="{{ $event['title'] }} at {{ $event['time'] }}{{ isset($event['details']['Status']) ? ', '.$event['details']['Status'] : '' }}">
-                                    <flux:icon :name="$style['icon']" variant="mini" class="size-5" />
+                                    <flux:icon :name="$style['icon']" variant="mini" class="{{ $size['icon'] }}" />
                                 </button>
                                 <flux:tooltip.content class="max-w-72 text-left">
                                     <div class="mb-1.5 border-b border-white/10 pb-1.5 text-[13px] font-semibold text-white">{{ $event['title'] }}</div>
@@ -154,16 +174,16 @@
                                     </dl>
                                 </flux:tooltip.content>
                             </flux:tooltip>
-                            <div class="mt-2.5 text-sm font-semibold tabular-nums text-zinc-900 dark:text-white">{{ $event['time'] }}</div>
-                            <div class="mt-0.5 line-clamp-1 text-xs text-zinc-600 dark:text-slate-300">{{ $event['title'] }}</div>
+                            <div class="mt-2.5 {{ $size['time'] }} text-balance font-semibold tabular-nums text-zinc-900 dark:text-white">{{ $event['time'] }}</div>
+                            <div class="mt-0.5 line-clamp-1 text-[11px] text-zinc-600 dark:text-slate-300">{{ $event['title'] }}</div>
                             <span class="mt-1.5 inline-flex rounded-md px-2 py-0.5 text-[10px] font-bold tracking-wide {{ $style['badge'] }}">{{ $event['badge'] }}</span>
                         </li>
                     @endforeach
                     @if($shiftEnd)
-                        <li class="relative flex w-32 shrink-0 snap-start flex-col items-center px-1 text-center opacity-80" data-activity-upcoming aria-label="Shift ends at {{ $shiftEnd }}">
-                            <span class="flex size-[52px] items-center justify-center rounded-full border-2 border-dashed border-zinc-300 bg-white text-zinc-400 dark:border-white/15 dark:bg-[#111A2E] dark:text-slate-500" aria-hidden="true"><flux:icon.flag variant="mini" class="size-5" /></span>
-                            <div class="mt-2.5 text-sm font-semibold tabular-nums text-zinc-500 dark:text-slate-400">{{ $shiftEnd }}</div>
-                            <div class="mt-0.5 text-xs text-zinc-400 dark:text-slate-500">Shift ends</div>
+                        <li class="relative flex {{ $size['item'] }} shrink-0 snap-start flex-col items-center px-1 text-center opacity-80" data-activity-upcoming aria-label="Shift ends at {{ $shiftEnd }}">
+                            <span class="flex {{ $size['dot'] }} items-center justify-center rounded-full border-2 border-dashed border-zinc-300 bg-white text-zinc-400 dark:border-white/15 dark:bg-[#111A2E] dark:text-slate-500" aria-hidden="true"><flux:icon.flag variant="mini" class="{{ $size['icon'] }}" /></span>
+                            <div class="mt-2.5 {{ $size['time'] }} font-semibold tabular-nums text-zinc-500 dark:text-slate-400">{{ $shiftEnd }}</div>
+                            <div class="mt-0.5 text-[11px] text-zinc-400 dark:text-slate-500">Shift ends</div>
                             <span class="mt-1.5 inline-flex rounded-md bg-zinc-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-zinc-500 dark:bg-white/[0.05] dark:text-slate-400">UPCOMING</span>
                         </li>
                     @endif
@@ -172,9 +192,16 @@
         </div>
     </div>
 
-    @if(count($events) > $visibleLimit)
-        <div class="relative flex justify-end border-t border-zinc-100 px-5 py-3 dark:border-white/[0.06]">
+    @if(! empty($activity['total']) || count($events) > $visibleLimit)
+        <div class="relative flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-zinc-100 px-5 py-3 dark:border-white/[0.06]">
+            <p class="text-xs text-zinc-500 dark:text-slate-400" @if(! empty($activity['total'])) data-activity-total @endif>
+                @if(! empty($activity['total']))
+                    Total time since {{ $activity['total']['since'] }}: <span class="font-bold tabular-nums text-orange-600 dark:text-orange-400">{{ $activity['total']['elapsed'] }}</span>@if($activity['total']['outside']) · outside <span class="font-bold tabular-nums text-orange-600 dark:text-orange-400">{{ $activity['total']['outside'] }}</span>@endif
+                @endif
+            </p>
+            @if(count($events) > $visibleLimit)
             <button type="button" @click="$flux.modal('today-punches').show()" class="inline-flex items-center gap-1 text-sm font-semibold text-orange-600 hover:text-orange-700 dark:text-orange-400" data-activity-view-all>View All Activity <span aria-hidden="true">→</span></button>
+            @endif
         </div>
     @endif
 </section>

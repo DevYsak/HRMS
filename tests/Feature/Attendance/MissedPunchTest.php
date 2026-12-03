@@ -173,6 +173,14 @@ test('the popup shows new missed punches and the monthly warning until the emplo
         ->call('dismiss')
         ->assertDontSeeHtml('data-missed-punch-dialog');
 
+    // Always the 12-hour clock, also for an account whose preference is 24-hour.
+    Cache::flush();
+    $this->user->update(['time_format' => 'H:i']);
+    Livewire::actingAs($this->user->fresh())->test(MissedPunchPopup::class)
+        ->assertSee('Missed OUT between 10:30 AM and 12:39 PM')
+        ->assertSee('Missed IN between 01:00 PM and 02:00 PM')
+        ->assertDontSee('between 13:00');
+
     // A new missed punch pops up on its own.
     mpPunch($this->employee, '2026-11-25 12:00:00', 'face');
     Cache::flush();
@@ -221,6 +229,7 @@ test('Punch Details tracks every punch by colour: counted, duplicate, ignored, m
         ->assertSeeHtml('data-trail-state="missed"')
         ->assertSee('Missed OUT')
         ->assertSee('Duplicate · 1')
+        ->assertSee('10:30:20 AM')
         ->assertSee('1 missed');
 
     // HR approves a correction: the OUT at 11:00 is added, the miss shows as corrected.

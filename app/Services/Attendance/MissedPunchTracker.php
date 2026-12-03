@@ -148,7 +148,6 @@ class MissedPunchTracker
                 'before' => $after ? $this->clock($after) : null,
                 'after_at' => $afterAt,
                 'after_ms' => $before ? (int) $before['ts_ms'] : null,
-                'before_ms' => $after ? (int) $after['ts_ms'] : null,
                 'resolved' => $resolved,
                 'auto_closed' => $kind === self::KIND_CHECKOUT && $autoClosed,
             ];
@@ -220,7 +219,7 @@ class MissedPunchTracker
      * place it was missed, with whether it has been corrected. Read from the
      * same PunchTimeline and missed-punch rules as everything else.
      *
-     * @return array{rows: list<array{ts: int, state: string, time: ?string, seconds: ?string, title: string, note: ?string, source: ?string, device: ?string}>, counts: array<string, int>}
+     * @return array{rows: list<array{ts: int, state: string, time: ?string, exact: ?string, title: string, note: ?string, source: ?string, device: ?string}>, counts: array<string, int>}
      */
     public function dayTrail(Employee $employee, Carbon $day): array
     {
@@ -238,7 +237,7 @@ class MissedPunchTracker
      * employee-days at once (Live Attendance: By Day, By Employee, Punch Audit).
      *
      * @param  Collection<int, AttendancePunch>  $punches  every punch of the day, corrections included
-     * @return array{rows: list<array{ts: int, state: string, time: ?string, seconds: ?string, title: string, note: ?string, source: ?string, device: ?string}>, counts: array<string, int>}
+     * @return array{rows: list<array{ts: int, state: string, time: ?string, exact: ?string, title: string, note: ?string, source: ?string, device: ?string}>, counts: array<string, int>}
      */
     public function trail(Employee $employee, Carbon $day, Collection $punches, ?Attendance $row, bool $regularised): array
     {
@@ -265,8 +264,8 @@ class MissedPunchTracker
                 $rows[] = [
                     'ts' => (int) $punch->punched_at->getTimestampMs(),
                     'state' => $state,
-                    'time' => $punch->punched_at->toImmutable()->userTime(),
-                    'seconds' => $punch->punched_at->format('s'),
+                    'time' => $punch->punched_at->format('h:i A'),
+                    'exact' => $punch->punched_at->format('h:i:s A'),
                     'title' => trim(($exception ? 'Exception' : ($correction ? 'Correction' : ($punch->methodEnum()?->label() ?? 'Punch'))).' '.$direction),
                     'note' => match ($state) {
                         'corrected' => $exception
@@ -291,7 +290,7 @@ class MissedPunchTracker
                 'ts' => (int) ($missed['after_ms'] ?? 0) + 1,
                 'state' => $missed['resolved'] ? 'missed_corrected' : 'missed',
                 'time' => null,
-                'seconds' => null,
+                'exact' => null,
                 'title' => match ($missed['kind']) {
                     self::KIND_IN => 'Missed IN',
                     self::KIND_OUT => 'Missed OUT',
@@ -387,12 +386,13 @@ class MissedPunchTracker
             ->sum(fn (array $list) => count($list));
     }
 
+    /** Always the 12-hour clock, whatever the reader's time preference: a missed punch reads the same everywhere. */
     private function clock(?array $node): string
     {
         if ($node === null || empty($node['ts_ms'])) {
             return '—';
         }
 
-        return Carbon::createFromTimestampMs($node['ts_ms'], config('app.timezone'))->toImmutable()->userTime();
+        return Carbon::createFromTimestampMs($node['ts_ms'], config('app.timezone'))->format('h:i A');
     }
 }
