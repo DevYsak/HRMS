@@ -6,6 +6,7 @@ use App\Models\Attendance;
 use App\Models\User;
 use App\Notifications\MissingCheckoutNotification;
 use App\Services\Notifications\NotificationDispatcher;
+use App\Services\Notifications\NotificationRecipients;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 
@@ -29,6 +30,7 @@ class MissingCheckoutService
     public function __construct(
         private readonly AttendanceStatusResolver $status,
         private readonly AttendanceDayRebuilder $rebuilder,
+        private readonly NotificationRecipients $recipients,
     ) {}
 
     /**
@@ -94,8 +96,9 @@ class MissingCheckoutService
     }
 
     /**
-     * The employee and their manager (plus whoever the Notifications & Email
-     * page adds, minus excluded roles), each once for this day.
+     * The employee, their manager and the HR covering them (plus whoever the
+     * Notifications & Email page adds, minus excluded roles), each once for
+     * this day.
      *
      * @return int how many were sent now
      */
@@ -106,8 +109,14 @@ class MissingCheckoutService
 
         return app(NotificationDispatcher::class)->sendToRecipients(
             MissingCheckoutNotification::class,
-            collect([$employee->user, $employee->manager_id ? $employee->manager : null])->filter(),
-            fn (User $u) => $notification->forRole($u->id === $employee->user_id ? 'employee' : 'manager'),
+            collect([$employee->user, $employee->manager_id ? $employee->manager : null])
+                ->merge($this->recipients->hrCovering($employee))
+                ->filter()->unique('id')->values(),
+            fn (User $u) => $notification->forRole(match ($u->id) {
+                $employee->user_id => 'employee',
+                $employee->manager_id => 'manager',
+                default => 'hr_admin',
+            }),
             'missing_checkout:'.$attendance->id,
             $employee,
         );

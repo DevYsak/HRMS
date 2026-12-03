@@ -75,7 +75,9 @@ test('every stage is its own module, created as its event is set, and governed o
     NotificationSetting::for(LEAVE)->roleSetting('employee')->update(['mail_enabled' => false]);
     NotificationSetting::flushCache();
     expect($gate->mail(LEAVE.'@approved', 'employee')->allowed)->toBeFalse()
-        ->and($gate->mail(LEAVE.'@approved', 'manager')->allowed)->toBeTrue();
+        ->and($gate->mail(LEAVE.'@approved', 'hr_admin')->allowed)->toBeTrue()
+        // Leave emails HR and the employee only (4 Dec 2026).
+        ->and($gate->mail(LEAVE.'@approved', 'manager')->allowed)->toBeFalse();
 });
 
 test('a department rule adds people, excludes a role, or sends only to the listed people — for that department only', function () {

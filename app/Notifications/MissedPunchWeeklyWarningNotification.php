@@ -5,8 +5,10 @@ namespace App\Notifications;
 use App\Models\Employee;
 use App\Notifications\Concerns\FormatsForRecipient;
 use App\Notifications\Concerns\NotifiesByRole;
+use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
 use App\Services\Attendance\MissedPunchTracker;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Carbon;
 
@@ -17,10 +19,11 @@ use Illuminate\Support\Carbon;
  * The class keeps its first name ("Weekly") because it is the key of its row
  * on Notifications & Email; the event is shown as "Missed Punch Warning".
  */
-class MissedPunchWeeklyWarningNotification extends Notification
+class MissedPunchWeeklyWarningNotification extends Notification implements ShouldQueue
 {
     use FormatsForRecipient;
     use NotifiesByRole;
+    use QueuesMail;
     use SendsMailChannel;
 
     public function __construct(public readonly Employee $employee, public readonly int $count, public readonly string $monthStart) {}

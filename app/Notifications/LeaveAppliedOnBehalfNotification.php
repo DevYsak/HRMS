@@ -2,18 +2,21 @@
 
 namespace App\Notifications;
 
-use App\Notifications\Concerns\FormatsForRecipient;
 use App\Models\LeaveRequest;
+use App\Notifications\Concerns\FormatsForRecipient;
+use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
 
 /**
  * Tells an employee that HR submitted a leave request for them. Carries the
  * request facts only — never HR's internal note.
  */
-class LeaveAppliedOnBehalfNotification extends Notification
+class LeaveAppliedOnBehalfNotification extends Notification implements ShouldQueue
 {
     use FormatsForRecipient;
+    use QueuesMail;
     use SendsMailChannel;
 
     public function __construct(

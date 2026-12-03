@@ -34,6 +34,8 @@ trait SendsMailChannel
         // template falls back to the event's when it has none of its own.
         $key = NotificationCatalog::eventKeyFor($this);
         $role = method_exists($this, 'notificationRole') ? $this->notificationRole() : null;
+        // Whose switches decide the send (templates follow the role it is sent as).
+        $deliveryRole = NotificationCatalog::deliveryRole($this, $notifiable);
 
         $setting = NotificationSetting::for($key);
         $roleSetting = $setting?->roleSetting($role);
@@ -63,7 +65,7 @@ trait SendsMailChannel
             ->line($body)
             ->action($action, $url)
             ->line('You are receiving this email because you are subscribed to notifications from '.config('app.name').'.')
-            ->withSymfonyMessage(function ($message) use ($key, $role): void {
+            ->withSymfonyMessage(function ($message) use ($key, $deliveryRole): void {
                 $message->getHeaders()->addTextHeader('X-Notification-Key', $key);
 
                 // Which record the email is about, for the email history.
@@ -71,8 +73,8 @@ trait SendsMailChannel
                     $message->getHeaders()->addTextHeader('X-Notification-Context', $context['type'].':'.$context['id']);
                 }
 
-                if ($role !== null) {
-                    $message->getHeaders()->addTextHeader('X-Notification-Role', $role);
+                if ($deliveryRole !== null) {
+                    $message->getHeaders()->addTextHeader('X-Notification-Role', $deliveryRole);
                 }
             });
     }

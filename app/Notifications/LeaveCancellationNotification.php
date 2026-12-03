@@ -4,7 +4,9 @@ namespace App\Notifications;
 
 use App\Models\LeaveCancellationRequest;
 use App\Notifications\Concerns\FormatsForRecipient;
+use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
 
 /**
@@ -12,9 +14,10 @@ use Illuminate\Notifications\Notification;
  * the employee when HR rejects it (an approval reaches them as the leave's
  * own cancellation notice).
  */
-class LeaveCancellationNotification extends Notification
+class LeaveCancellationNotification extends Notification implements ShouldQueue
 {
     use FormatsForRecipient;
+    use QueuesMail;
     use SendsMailChannel;
 
     public const REQUESTED = 'requested';

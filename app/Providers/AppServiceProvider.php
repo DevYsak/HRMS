@@ -291,9 +291,7 @@ class AppServiceProvider extends ServiceProvider
             $key = NotificationCatalog::eventKeyFor($event->notification);
             // The employee it is about, so their department's rule applies.
             $subject = NotificationRecipientPolicy::subjectOf($event->notification);
-            $role = method_exists($event->notification, 'notificationRole')
-                ? $event->notification->notificationRole()
-                : null;
+            $role = NotificationCatalog::deliveryRole($event->notification, $event->notifiable);
             $gate = app(NotificationDeliveryGate::class);
 
             if ($event->channel === 'mail') {

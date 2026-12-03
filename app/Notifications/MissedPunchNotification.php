@@ -5,8 +5,10 @@ namespace App\Notifications;
 use App\Models\Employee;
 use App\Notifications\Concerns\FormatsForRecipient;
 use App\Notifications\Concerns\NotifiesByRole;
+use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
 use App\Services\Attendance\MissedPunchTracker;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Carbon;
 
@@ -18,10 +20,11 @@ use Illuminate\Support\Carbon;
  * popup they see on their next page. (A missed final check-out has its own
  * MissingCheckoutNotification.)
  */
-class MissedPunchNotification extends Notification
+class MissedPunchNotification extends Notification implements ShouldQueue
 {
     use FormatsForRecipient;
     use NotifiesByRole;
+    use QueuesMail;
     use SendsMailChannel;
 
     /**

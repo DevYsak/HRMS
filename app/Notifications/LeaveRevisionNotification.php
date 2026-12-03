@@ -4,16 +4,19 @@ namespace App\Notifications;
 
 use App\Models\LeaveRequestRevision;
 use App\Notifications\Concerns\FormatsForRecipient;
+use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
 
 /**
  * An HR-proposed change to a leave request: to the employee when HR proposes
  * it, to HR when the employee accepts or rejects it.
  */
-class LeaveRevisionNotification extends Notification
+class LeaveRevisionNotification extends Notification implements ShouldQueue
 {
     use FormatsForRecipient;
+    use QueuesMail;
     use SendsMailChannel;
 
     public const PROPOSED = 'proposed';

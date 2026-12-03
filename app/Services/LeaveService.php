@@ -540,9 +540,9 @@ class LeaveService
 
     /**
      * People HR chose to keep informed of a decision (9 Nov 2026): each gets
-     * it once, in the app and by email (the leave workflow emails by
-     * default) — never the employee, who is told already, nor the person
-     * deciding. Audited with who was told.
+     * it once, in the app (email only if their switch is on in Settings →
+     * Notifications & Email) — never the employee, who is told already, nor
+     * the person deciding. Audited with who was told.
      *
      * @param  array<int, int|string>  $userIds
      * @return array<int, string> the names of the people notified

@@ -4,11 +4,14 @@ namespace App\Notifications;
 
 use App\Models\LeaveRequest;
 use App\Models\User;
+use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
 
-class LeavePaymentStatusChangedNotification extends Notification
+class LeavePaymentStatusChangedNotification extends Notification implements ShouldQueue
 {
+    use QueuesMail;
     use SendsMailChannel;
 
     public function __construct(

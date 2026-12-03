@@ -21,7 +21,8 @@ use App\Models\User;
  * Resolution order for both channels: a role-specific override if one is
  * configured for this event, otherwise the event's own settings, otherwise —
  * no row at all — the default: in-app fails open; email goes out only for a
- * critical event (payslip, account, password reset) or a send a person
+ * critical event (payslip, account, password reset; leave and missed
+ * punches to HR and the employee) or a send a person
  * triggered (D5, 8 Oct 2026 — in-app is the default channel).
  *
  * When the recipient is known (the notification path passes it), more
@@ -54,7 +55,7 @@ class NotificationDeliveryGate
         // password reset) or a send a person triggered right now goes out.
         // In-app delivery below still fails open.
         if ($resolved === null) {
-            return $manual || NotificationCatalog::isCriticalMail($eventKey)
+            return $manual || NotificationCatalog::emailsByDefault($eventKey, $role)
                 ? DeliveryDecision::allow()
                 : DeliveryDecision::skip('email_off_by_default');
         }

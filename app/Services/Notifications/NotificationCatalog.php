@@ -2,19 +2,26 @@
 
 namespace App\Services\Notifications;
 
+use App\Enums\UserRole;
 use App\Mail\EmployeeInvitationMail;
 use App\Mail\IncrementLetterMail;
 use App\Mail\PayslipMail;
 use App\Mail\WelcomeEmployeeMail;
 use App\Models\NotificationRoleSetting;
 use App\Models\NotificationSetting;
+use App\Models\User;
+use App\Notifications\AttendanceRegularisationNotification;
 use App\Notifications\ExcessBreakNotification;
+use App\Notifications\LeaveAppliedOnBehalfNotification;
+use App\Notifications\LeaveCancellationNotification;
+use App\Notifications\LeavePaymentStatusChangedNotification;
 use App\Notifications\LeaveRequestNotification;
 use App\Notifications\LeaveRevisionNotification;
 use App\Notifications\MissedPunchAllowanceExceededNotification;
 use App\Notifications\MissedPunchNotification;
 use App\Notifications\MissedPunchWeeklyWarningNotification;
 use App\Notifications\MissingCheckoutNotification;
+use App\Notifications\RegularisationReviewedNotification;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Facades\File;
@@ -33,11 +40,10 @@ class NotificationCatalog
 {
     /**
      * The only events that email by default (D5, 8 Oct 2026; spec §2.2):
-     * payslip issued, account created / login issued, and password reset —
-     * and, since 9 Nov 2026, the leave request workflow (request, decision,
-     * HR's changes), which HR and the people HR chooses follow by email.
-     * Everything else is in-app by default; HR may still switch email on for
-     * an event in Settings → Notifications & Email.
+     * payslip issued, account created / login issued, and password reset.
+     * Leave and missed punches email too, to HR and the employee only
+     * (HR_EMPLOYEE_MAIL). Everything else is in-app by default; HR may still
+     * switch email on for an event in Settings → Notifications & Email.
      *
      * @var array<int, class-string>
      */
@@ -46,13 +52,76 @@ class NotificationCatalog
         WelcomeEmployeeMail::class,
         EmployeeInvitationMail::class,
         ResetPassword::class,
-        LeaveRequestNotification::class,
-        LeaveRevisionNotification::class,
     ];
+
+    /**
+     * Leave and missed punches email by default, to the employee and HR only
+     * (4 Dec 2026). Managers, approvers, people added to a request and Super
+     * Admins are told in the app; each has its own switch in Settings →
+     * Notifications & Email.
+     *
+     * @var array<string, array<int, class-string>>
+     */
+    public const HR_EMPLOYEE_MAIL = [
+        'leave' => [
+            LeaveRequestNotification::class,
+            LeaveRevisionNotification::class,
+            LeaveCancellationNotification::class,
+            LeaveAppliedOnBehalfNotification::class,
+            LeavePaymentStatusChangedNotification::class,
+        ],
+        'missed-punch' => [
+            MissedPunchNotification::class,
+            MissedPunchWeeklyWarningNotification::class,
+            MissedPunchAllowanceExceededNotification::class,
+            MissingCheckoutNotification::class,
+            AttendanceRegularisationNotification::class,
+            RegularisationReviewedNotification::class,
+        ],
+    ];
+
+    /** The recipient roles HR_EMPLOYEE_MAIL events email by default. */
+    private const HR_EMPLOYEE_ROLES = ['employee', 'hr_admin'];
 
     public static function isCriticalMail(string $key): bool
     {
-        return in_array(self::parentKey($key), self::CRITICAL_MAIL, true);
+        return in_array(self::parentKey($key), array_merge(self::CRITICAL_MAIL, ...array_values(self::HR_EMPLOYEE_MAIL)), true);
+    }
+
+    /** Whether an event emails by default — and, with a role, whether that role is emailed. */
+    public static function emailsByDefault(string $key, ?string $role = null): bool
+    {
+        return self::isCriticalMail($key)
+            && ($role === null
+                || ! in_array(self::parentKey($key), array_merge(...array_values(self::HR_EMPLOYEE_MAIL)), true)
+                || in_array($role, self::HR_EMPLOYEE_ROLES, true));
+    }
+
+    /**
+     * The role whose switches govern this notification for this person.
+     *
+     * Usually the role it is sent as. Where Super Admin has its own switch
+     * (leave and missed punches), who the person is decides: an HR admin who
+     * is also the employee's manager counts as HR, and a super admin working
+     * the HR queue as Super Admin — so "email HR only" means exactly that.
+     */
+    public static function deliveryRole(object $notification, mixed $notifiable): ?string
+    {
+        $sentAs = method_exists($notification, 'notificationRole') ? $notification->notificationRole() : null;
+
+        if (! isset(self::ROLES[$notification::class]['super_admin']) || ! $notifiable instanceof User || $sentAs === 'employee') {
+            return $sentAs;
+        }
+
+        if ($sentAs === null && NotificationRecipientPolicy::subjectOf($notification)?->user_id === $notifiable->id) {
+            return 'employee';
+        }
+
+        return match ($notifiable->role) {
+            UserRole::SuperAdmin => 'super_admin',
+            UserRole::HrAdmin => 'hr_admin',
+            default => $sentAs ?? 'hr_admin',
+        };
     }
 
     /**
@@ -179,20 +248,22 @@ class NotificationCatalog
     private const ROLES = [
         // Attendance
         ExcessBreakNotification::class => ['employee' => 'Employee', 'manager' => 'Manager'],
-        MissingCheckoutNotification::class => ['employee' => 'Employee', 'manager' => 'Manager'],
-        MissedPunchNotification::class => ['employee' => 'Employee', 'hr_admin' => 'HR Admin'],
-        MissedPunchWeeklyWarningNotification::class => ['employee' => 'Employee', 'hr_admin' => 'HR Admin'],
-        MissedPunchAllowanceExceededNotification::class => ['employee' => 'Employee', 'hr_admin' => 'HR Admin'],
+        MissingCheckoutNotification::class => ['employee' => 'Employee', 'manager' => 'Manager', 'hr_admin' => 'HR Admin', 'super_admin' => 'Super Admin'],
+        MissedPunchNotification::class => ['employee' => 'Employee', 'hr_admin' => 'HR Admin', 'super_admin' => 'Super Admin'],
+        MissedPunchWeeklyWarningNotification::class => ['employee' => 'Employee', 'hr_admin' => 'HR Admin', 'super_admin' => 'Super Admin'],
+        MissedPunchAllowanceExceededNotification::class => ['employee' => 'Employee', 'hr_admin' => 'HR Admin', 'super_admin' => 'Super Admin'],
         'App\Notifications\AttendanceRegularisationNotification' => [
-            'employee' => 'Employee', 'manager' => 'Manager', 'hr_admin' => 'HR Admin',
+            'employee' => 'Employee', 'manager' => 'Manager', 'hr_admin' => 'HR Admin', 'super_admin' => 'Super Admin',
         ],
         // Leave
         'App\Notifications\LeaveRequestNotification' => [
-            'employee' => 'Employee', 'manager' => 'Manager', 'hr_admin' => 'HR Admin', 'approver' => 'Approver',
+            'employee' => 'Employee', 'manager' => 'Manager', 'hr_admin' => 'HR Admin', 'super_admin' => 'Super Admin', 'approver' => 'Approver',
             // People HR adds to a decision (9 Nov 2026), the employee adds to an
             // application (Notify Others, 25 Nov 2026), or a settings rule adds.
             'recipient' => 'Also notified (added by HR, the employee or a rule)',
         ],
+        LeaveRevisionNotification::class => ['employee' => 'Employee', 'hr_admin' => 'HR Admin', 'super_admin' => 'Super Admin'],
+        LeaveCancellationNotification::class => ['employee' => 'Employee', 'hr_admin' => 'HR Admin', 'super_admin' => 'Super Admin'],
         'App\Notifications\LeaveEncashmentNotification' => [
             'employee' => 'Employee', 'hr_admin' => 'HR Admin', 'finance' => 'Finance',
         ],
@@ -510,11 +581,12 @@ class NotificationCatalog
             // overrides the event's own setting, so seeding one with true
             // over an event an admin had switched off would silently start
             // sending again — the settings screen would still show the event
-            // as off while mail went out.
+            // as off while mail went out. A role the event does not email by
+            // default (a manager, for leave) starts with email off.
             NotificationRoleSetting::create([
                 'notification_setting_id' => $setting->id,
                 'role' => $role,
-                'mail_enabled' => $setting->mail_enabled,
+                'mail_enabled' => $setting->mail_enabled && (! self::isCriticalMail($setting->key) || self::emailsByDefault($setting->key, $role)),
                 'database_enabled' => $setting->database_enabled,
                 'is_automatic' => $setting->is_automatic,
             ]);
