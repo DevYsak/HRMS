@@ -5,20 +5,19 @@ namespace App\Notifications;
 use App\Models\LeaveRequest;
 use App\Models\User;
 use App\Notifications\Concerns\NotifiesByRole;
+use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
 use App\Services\Approvals\ApprovalGuard;
 use App\Services\Help\RouteAccess;
 use App\Services\Leave\LeaveRequestPresenter;
-use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
-use Illuminate\Queue\SerializesModels;
 
 class LeaveRequestNotification extends Notification implements ShouldQueue
 {
     use NotifiesByRole;
-    use Queueable, SerializesModels;
+    use QueuesMail;
     use SendsMailChannel {
         toMail as private standardMail;
     }

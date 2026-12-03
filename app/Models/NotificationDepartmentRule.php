@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Cache;
 #[Fillable(['notification_key', 'department_id', 'is_enabled', 'replace_defaults', 'include_roles', 'include_user_ids', 'exclude_roles', 'exclude_user_ids'])]
 class NotificationDepartmentRule extends Model
 {
-    private const CACHE_KEY = 'notification_department_rules_map';
+    private const CACHE_KEY = 'notification_department_rules_rows';
 
     protected function casts(): array
     {
@@ -66,12 +66,18 @@ class NotificationDepartmentRule extends Model
             && empty($this->exclude_roles) && empty($this->exclude_user_ids);
     }
 
-    /** @return Collection<string, self> keyed "key|department_id" */
+    /**
+     * Cached as plain rows, never as models (see NotificationSetting::cachedMap).
+     *
+     * @return Collection<string, self> keyed "key|department_id"
+     */
     public static function cachedMap(): Collection
     {
         try {
-            return Cache::remember(self::CACHE_KEY, now()->addHour(),
-                fn () => self::query()->get()->keyBy(fn (self $r) => $r->notification_key.'|'.$r->department_id));
+            $rows = Cache::remember(self::CACHE_KEY, now()->addHour(),
+                fn () => self::query()->get()->map(fn (self $r) => $r->getAttributes())->all());
+
+            return self::hydrate($rows)->toBase()->keyBy(fn (self $r) => $r->notification_key.'|'.$r->department_id);
         } catch (\Throwable) {
             return collect();   // not migrated yet: no department rules (fail open)
         }

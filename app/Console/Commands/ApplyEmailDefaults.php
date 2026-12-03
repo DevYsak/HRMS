@@ -186,7 +186,7 @@ class ApplyEmailDefaults extends Command
         });
 
         $beat = Cache::get('queue:heartbeat_at');
-        $this->line('Queue worker (sends the emails): '.(config('queue.default') === 'sync' ? 'not used — sent straight away'
+        $this->line('Queue worker (sends the emails): '.(config('queue.default') === 'sync' ? 'not used — each email is sent just after the page answers'
             : ($beat ? 'last seen '.Carbon::createFromTimestamp($beat)->diffForHumans() : 'NOT SEEN in the last 30 minutes — emails wait until it runs')));
 
         $extra = NotificationSetting::all()

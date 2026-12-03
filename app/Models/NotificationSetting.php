@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Cache;
  */
 class NotificationSetting extends Model
 {
-    private const CACHE_KEY = 'notification_settings_map';
+    private const CACHE_KEY = 'notification_settings_rows';
 
     protected $fillable = [
         'key',
@@ -92,6 +92,10 @@ class NotificationSetting extends Model
     }
 
     /**
+     * Cached as plain rows, never as models: the cache refuses to unserialize
+     * classes (cache.serializable_classes), so a cached model came back
+     * unreadable and every switch on the page was silently ignored.
+     *
      * @return Collection<string, self>
      */
     public static function cachedMap(): Collection
@@ -99,11 +103,15 @@ class NotificationSetting extends Model
         // Fail-open even if the table has not been migrated yet: no settings
         // means notifications send with their defaults (never breaks a send).
         try {
-            return Cache::remember(
-                self::CACHE_KEY,
-                now()->addHour(),
-                fn () => self::query()->with('roleSettings')->get()->keyBy('key'),
-            );
+            $rows = Cache::remember(self::CACHE_KEY, now()->addHour(), fn () => self::query()->with('roleSettings')->get()
+                ->map(fn (self $s) => [
+                    'setting' => $s->getAttributes(),
+                    'roles' => $s->roleSettings->map(fn (NotificationRoleSetting $r) => $r->getAttributes())->all(),
+                ])->all());
+
+            return collect($rows)
+                ->map(fn (array $row) => (new self)->newFromBuilder($row['setting'])->setRelation('roleSettings', NotificationRoleSetting::hydrate($row['roles'])))
+                ->keyBy('key');
         } catch (\Throwable) {
             return collect();
         }

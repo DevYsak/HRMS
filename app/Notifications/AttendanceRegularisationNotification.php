@@ -3,15 +3,16 @@
 namespace App\Notifications;
 
 use App\Notifications\Concerns\NotifiesByRole;
+use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
-use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
 
 class AttendanceRegularisationNotification extends Notification implements ShouldQueue
 {
     use NotifiesByRole;
-    use Queueable, SendsMailChannel;
+    use QueuesMail;
+    use SendsMailChannel;
 
     public function __construct(
         public readonly string $employeeName,

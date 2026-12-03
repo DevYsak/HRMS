@@ -5,12 +5,11 @@ namespace App\Notifications;
 use App\Models\AttendanceRegularisation;
 use App\Notifications\Concerns\FormatsForRecipient;
 use App\Notifications\Concerns\NotifiesByRole;
+use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
 use Carbon\Carbon;
-use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
-use Illuminate\Queue\SerializesModels;
 
 /**
  * A missed-punch (regularisation) request was decided. To the employee, and
@@ -21,7 +20,8 @@ class RegularisationReviewedNotification extends Notification implements ShouldQ
 {
     use FormatsForRecipient;
     use NotifiesByRole;
-    use Queueable, SendsMailChannel, SerializesModels;
+    use QueuesMail;
+    use SendsMailChannel;
 
     /**
      * The status when the event happened. The notification is queued: read

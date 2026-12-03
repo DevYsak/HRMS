@@ -18,6 +18,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Notification Email Queue
+    |--------------------------------------------------------------------------
+    |
+    | The queue connection notification emails are sent through (the QueuesMail
+    | trait). Empty uses the default queue, or "deferred" — right after the
+    | response — when the default queue is "sync", i.e. there is no worker.
+    |
+    */
+
+    'queue_connection' => env('MAIL_QUEUE_CONNECTION'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Mailer Configurations
     |--------------------------------------------------------------------------
     |
@@ -47,6 +60,9 @@ return [
             'password' => env('MAIL_PASSWORD'),
             'timeout' => null,
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
+            // Reconnect after this many emails: the mail host refuses more on
+            // one connection ("421 too many messages in this connection").
+            'restart_threshold' => (int) env('MAIL_RESTART_THRESHOLD', 3),
         ],
 
         'ses' => [

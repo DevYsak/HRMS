@@ -3,14 +3,15 @@
 use App\Enums\UserRole;
 use App\Models\Attendance;
 use App\Models\AttendancePunch;
+use App\Models\Department;
 use App\Models\EmailLog;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Models\NotificationDepartmentRule;
 use App\Models\NotificationSetting;
 use App\Models\ShiftSetting;
 use App\Models\User;
-use App\Notifications\LeaveCancellationNotification;
 use App\Notifications\LeaveRequestNotification;
 use App\Notifications\MissedPunchNotification;
 use App\Notifications\MissingCheckoutNotification;
@@ -18,8 +19,11 @@ use App\Notifications\OtRequestNotification;
 use App\Services\Attendance\MissedPunchAlerts;
 use App\Services\LeaveService;
 use App\Services\Notifications\NotificationCatalog;
+use App\Services\Notifications\NotificationDeliveryGate;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Defer\DeferredCallbackCollection;
+use Illuminate\Support\Facades\Cache;
 
 /*
  * Leave and missed punches email the employee and HR only (4 Dec 2026).
@@ -134,10 +138,39 @@ test('switching Super Admin or Manager email on in the settings is honoured', fu
     expect(heeEmailed(LeaveRequestNotification::class))->toBe(['hr@example.com', 'manager@example.com', 'super@example.com']);
 });
 
-test('the emails go through the queue while the in-app notice is immediate', function (string $class) {
+test('every email waits for the queue, or for the page to answer when there is no worker', function (string $class) {
+    $notification = (new ReflectionClass($class))->newInstanceWithoutConstructor();
+    config(['mail.queue_connection' => null, 'queue.default' => 'database']);
+
     expect(is_subclass_of($class, ShouldQueue::class))->toBeTrue()
-        ->and((new ReflectionClass($class))->newInstanceWithoutConstructor()->viaConnections())->toBe(['database' => 'sync']);
-})->with([MissedPunchNotification::class, MissingCheckoutNotification::class, LeaveCancellationNotification::class]);
+        ->and($notification->viaConnections())->toBe(['database' => 'sync', 'mail' => 'database']);
+
+    config(['queue.default' => 'sync']);
+    expect($notification->viaConnections())->toBe(['database' => 'sync', 'mail' => 'deferred']);
+})->with(array_merge(...array_values(NotificationCatalog::HR_EMPLOYEE_MAIL)));
+
+test('a mail server that fails never undoes or blocks a leave decision', function () {
+    $request = heeLeave();
+    config(['mail.queue_connection' => null, 'queue.default' => 'sync', 'mail.default' => 'no-such-mailer']);
+
+    heeDecide($request, 'approved');
+
+    expect($request->fresh()->status)->toBe('approved')
+        ->and(heeToldInApp($this->employee->user, LeaveRequestNotification::class))->toBeTrue();
+
+    app(DeferredCallbackCollection::class)->invoke();   // what runs after the page has answered: logged, not thrown
+    expect($request->fresh()->status)->toBe('approved');
+});
+
+test('with no queue worker the email is sent once the page has answered', function () {
+    config(['mail.queue_connection' => null, 'queue.default' => 'sync']);
+
+    heeLeave();
+    expect(heeEmailed(LeaveRequestNotification::class))->toBe([]);
+
+    app(DeferredCallbackCollection::class)->invoke();
+    expect(heeEmailed(LeaveRequestNotification::class))->toBe(['hr@example.com']);
+});
 
 test('the command previews, then switches on leave and missed punches for HR and the employee, and nothing else', function () {
     // As a live system may be: missed punches off, leave on for everyone with one stage off, overtime switched on by HR.
@@ -179,3 +212,20 @@ test('the command stops when nobody is HR, and refuses an unknown group', functi
     $this->artisan('notifications:apply-email-defaults', ['--only' => ['payroll']])
         ->expectsOutputToContain('Unknown --only: payroll')->assertFailed();
 });
+
+test('switches and department rules still hold once they come from the live cache', function (string $store) {
+    // The tests' array cache hands back the same objects; a live cache stores text and unserializes no classes.
+    config(['cache.default' => $store, 'cache.stores.file.path' => storage_path('framework/testing/cache-'.getmypid())]);
+    $department = Department::factory()->create();
+    NotificationSetting::where('key', LeaveRequestNotification::class)->sole()->roleSettings()->where('role', 'hr_admin')->sole()->update(['mail_enabled' => false]);
+    NotificationDepartmentRule::create(['notification_key' => MissedPunchNotification::class, 'department_id' => $department->id, 'is_enabled' => false]);
+    $gate = app(NotificationDeliveryGate::class);
+
+    foreach (['from the database', 'from the cache'] as $read) {
+        expect($gate->mail(LeaveRequestNotification::class, 'hr_admin')->reason)->toBe('notification_email_disabled', $read)
+            ->and($gate->mail(LeaveRequestNotification::class, 'employee')->allowed)->toBeTrue($read)
+            ->and(NotificationDepartmentRule::for(MissedPunchNotification::class, $department->id)?->is_enabled)->toBeFalse($read);
+    }
+
+    Cache::flush();
+})->with(['file', 'database']);
