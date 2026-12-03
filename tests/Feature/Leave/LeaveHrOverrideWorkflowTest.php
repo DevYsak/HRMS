@@ -215,14 +215,16 @@ test('the leave email carries the facts, is logged against its request, and the 
         'reason' => $request->reason, 'is_half_day' => false], 'approved', $this->hr->id, 'Enjoy the break');
 
     $mail = (new LeaveRequestNotification($request->fresh()))->forRole('employee')->toMail($this->employee->user);
-    $text = implode("\n", $mail->introLines);
-    expect($text)->toContain('**Employee:** Mayuresh Mhatre (CNS008)')
-        ->toContain('**Dates:** 16 Nov 2026 – 20 Nov 2026')
-        ->toContain('**Duration:** 5 day(s)')
-        ->toContain('**Earned Leave available when applied:** 4 day(s)')
-        ->toContain('**Paid / unpaid:** 4 paid · 1 unpaid (Leave Without Pay)')
-        ->toContain('**Decision:** Approved by Hema HR')
-        ->toContain('**Remarks:** Enjoy the break');
+    $text = implode('
+', $mail->introLines);
+    expect($text)->toContain('Employee: Mayuresh Mhatre (CNS008)')
+        ->toContain('Dates: 16 Nov 2026 – 20 Nov 2026')
+        ->toContain('Duration: 5 days')
+        ->toContain('Paid or unpaid: 4 days paid, 1 day unpaid (Leave Without Pay)')
+        ->toContain('Status: Approved')
+        ->toContain('Decided by: Hema HR')
+        ->toContain('Remarks: Enjoy the break')
+        ->toContain('Remaining balance: 0 days of Earned Leave');
 
     // Sent for real (array mailer): the leave workflow emails by default and the log names the request.
     expect(NotificationCatalog::isCriticalMail(LeaveRequestNotification::class))->toBeTrue()

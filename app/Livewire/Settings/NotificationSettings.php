@@ -17,16 +17,19 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\AiAssistant;
 use App\Services\Audit\AuditService;
+use App\Services\Notifications\EmailTemplates;
 use App\Services\Notifications\NotificationCatalog;
 use App\Services\Notifications\NotificationRecipientPolicy;
 use App\Services\Notifications\TemplateVariableRenderer;
 use App\Services\Security\PeopleScope;
 use Illuminate\Contracts\Database\Eloquent\Builder;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -40,7 +43,7 @@ class NotificationSettings extends Component
 {
     use WithPagination;
 
-    /** modules (events, recipients, templates, mail status) | departments | history */
+    /** modules (events, recipients, mail status) | templates | departments | history */
     #[Url(except: 'modules')]
     public string $tab = 'modules';
 
@@ -65,7 +68,8 @@ class NotificationSettings extends Component
 
     public string $previewSubject = '';
 
-    public string $previewBody = '';
+    /** The email itself, as it would be sent. */
+    public string $previewHtml = '';
 
     // ── Test email ──────────────────────────────────────────────────────────────
     public string $testEmail = '';
@@ -565,18 +569,16 @@ class NotificationSettings extends Component
         \Flux::toast('Setting updated.', variant: 'success');
     }
 
+    /** Open the template of an event or stage: what is sent now, saved or standard, ready to change. */
     public function openEdit(int $id): void
     {
         $this->authorize('manage-settings');
-        $catalog = app(NotificationCatalog::class);
 
         $setting = NotificationSetting::findOrFail($id);
+        abort_unless(EmailTemplates::editable($setting->key), 404);
         $this->editingId = $setting->id;
         $this->editingRoleId = null;
-        $this->custom_subject = (string) ($setting->custom_subject ?? '');
-        $this->custom_body = (string) ($setting->custom_body ?? '');
-        $this->editVariables = $catalog->variablesFor($setting->key);
-        $this->showEditModal = true;
+        $this->fillTemplate($setting->key, $setting->custom_subject, $setting->custom_body);
     }
 
     /**
@@ -585,15 +587,49 @@ class NotificationSettings extends Component
     public function openEditRole(int $id): void
     {
         $this->authorize('manage-settings');
-        $catalog = app(NotificationCatalog::class);
 
         $roleSetting = NotificationRoleSetting::with('notificationSetting')->findOrFail($id);
+        abort_unless(EmailTemplates::editable($roleSetting->notificationSetting->key), 404);
         $this->editingId = null;
         $this->editingRoleId = $roleSetting->id;
-        $this->custom_subject = (string) ($roleSetting->custom_subject ?? '');
-        $this->custom_body = (string) ($roleSetting->custom_body ?? '');
-        $this->editVariables = $catalog->variablesFor($roleSetting->notificationSetting->key);
+        $this->fillTemplate($roleSetting->notificationSetting->key, $roleSetting->custom_subject, $roleSetting->custom_body);
+    }
+
+    private function fillTemplate(string $key, ?string $subject, ?string $body): void
+    {
+        $inherited = $this->inheritedTemplate();
+        $this->custom_subject = $subject ?: $inherited['subject'];
+        $this->custom_body = $body ?: $inherited['body'];
+        $this->editVariables = app(NotificationCatalog::class)->variablesFor($key);
+        $this->resetErrorBag();
         $this->showEditModal = true;
+    }
+
+    /**
+     * What the open template is without a text of its own: the event's saved
+     * one for a stage or a role, else the standard one.
+     *
+     * @return array{subject: string, body: string}
+     */
+    private function inheritedTemplate(): array
+    {
+        $key = (string) $this->currentEditEventKey();
+        $standard = app(EmailTemplates::class)->standard($key);
+        $event = $this->editingRoleId !== null || str_contains($key, '@')
+            ? NotificationSetting::where('key', NotificationCatalog::parentKey($key))->first()
+            : null;
+
+        return ['subject' => $event?->custom_subject ?: $standard['subject'], 'body' => $event?->custom_body ?: $standard['body']];
+    }
+
+    /** Put the standard text back in the editor; saving then keeps it standard. */
+    public function resetTemplate(): void
+    {
+        $this->authorize('manage-settings');
+        $inherited = $this->inheritedTemplate();
+        $this->custom_subject = $inherited['subject'];
+        $this->custom_body = $inherited['body'];
+        $this->resetErrorBag();
     }
 
     public function saveEdit(): void
@@ -602,8 +638,8 @@ class NotificationSettings extends Component
 
         $this->validate([
             'custom_subject' => ['nullable', 'string', 'max:255'],
-            'custom_body' => ['nullable', 'string', 'max:2000'],
-        ]);
+            'custom_body' => ['nullable', 'string', 'max:'.EmailTemplates::MAX_BODY],
+        ], [], ['custom_subject' => 'subject', 'custom_body' => 'message']);
 
         $allowed = array_keys($this->editVariables);
         $renderer = app(TemplateVariableRenderer::class);
@@ -613,9 +649,9 @@ class NotificationSettings extends Component
         ]);
 
         if ($unknown !== []) {
-            $this->addError('custom_body', 'Unknown variable(s) for this event: '.implode(', ', array_map(
+            $this->addError('custom_body', 'This email does not have: '.implode(', ', array_map(
                 fn (string $v) => '{{'.$v.'}}', $unknown,
-            )));
+            )).'. Pick from the list on the page.');
 
             return;
         }
@@ -625,7 +661,14 @@ class NotificationSettings extends Component
             : NotificationSetting::findOrFail($this->editingId);
 
         $old = ['custom_subject' => $model->custom_subject, 'custom_body' => $model->custom_body];
-        $new = ['custom_subject' => $this->custom_subject ?: null, 'custom_body' => $this->custom_body ?: null];
+        // The standard text is not stored as a custom one: it stays "Standard".
+        $inherited = $this->inheritedTemplate();
+        $own = function (string $text, string $standard): ?string {
+            $text = trim(str_replace("\r\n", "\n", $text));
+
+            return $text === '' || $text === trim($standard) ? null : $text;
+        };
+        $new = ['custom_subject' => $own($this->custom_subject, $inherited['subject']), 'custom_body' => $own($this->custom_body, $inherited['body'])];
 
         $model->update($new);
 
@@ -644,20 +687,42 @@ class NotificationSettings extends Component
     public function previewEdit(): void
     {
         $this->authorize('manage-settings');
-        $catalog = app(NotificationCatalog::class);
 
-        $key = $this->currentEditEventKey();
-        $samples = $key !== null ? $catalog->sampleDataFor($key) : [];
-        $renderer = app(TemplateVariableRenderer::class);
-
-        $this->previewSubject = $this->custom_subject !== ''
-            ? $renderer->render($this->custom_subject, $samples)
-            : '(default subject — no custom template set)';
-        $this->previewBody = $this->custom_body !== ''
-            ? $renderer->render($this->custom_body, $samples)
-            : '(default body — no custom template set)';
-
+        $mail = $this->sampleMail();
+        if ($mail === null) {
+            return;
+        }
+        $this->previewSubject = $mail->subject;
+        $this->previewHtml = (string) $mail->render();
         $this->showPreviewModal = true;
+    }
+
+    /** The template in the editor as the email it makes, with sample data; null when none is open. */
+    private function sampleMail(): ?MailMessage
+    {
+        $key = $this->currentEditEventKey();
+        if ($key === null) {
+            return null;
+        }
+        $inherited = $this->inheritedTemplate();
+
+        return app(EmailTemplates::class)->message(
+            ['subject' => $this->custom_subject ?: $inherited['subject'], 'body' => $this->custom_body ?: $inherited['body']],
+            app(NotificationCatalog::class)->sampleDataFor($key), 'Open', url('/'),
+        );
+    }
+
+    /**
+     * The live preview beside the editor.
+     *
+     * @return array{subject: string, html: string}|null
+     */
+    #[Computed]
+    public function templatePreview(): ?array
+    {
+        $mail = $this->showEditModal ? $this->sampleMail() : null;
+
+        return $mail === null ? null : ['subject' => $mail->subject, 'html' => (string) $mail->render()];
     }
 
     /**
@@ -669,13 +734,12 @@ class NotificationSettings extends Component
     public function sendTestFromEdit(): void
     {
         $this->authorize('manage-settings');
-        $catalog = app(NotificationCatalog::class);
-
-        $this->validate(['testEmail' => ['required', 'email']]);
+        $this->validate(['testEmail' => ['required', 'email']], [], ['testEmail' => 'test address']);
 
         $key = $this->currentEditEventKey();
+        $mail = $this->sampleMail();
 
-        if ($key === null) {
+        if ($key === null || $mail === null) {
             return;
         }
 
@@ -683,14 +747,11 @@ class NotificationSettings extends Component
             ? NotificationRoleSetting::find($this->editingRoleId)?->role
             : null;
 
-        $samples = $catalog->sampleDataFor($key);
-        $renderer = app(TemplateVariableRenderer::class);
-        $subject = $this->custom_subject !== '' ? $renderer->render($this->custom_subject, $samples) : '[Test] '.$key;
-        $body = $this->custom_body !== '' ? $renderer->render($this->custom_body, $samples) : 'This is a test send with no custom template — sample data only.';
+        $html = (string) $mail->render();
 
         try {
-            Mail::send([], [], function ($message) use ($subject, $body, $key, $role): void {
-                $message->to($this->testEmail)->subject('[Test] '.$subject)->text($body);
+            Mail::send([], [], function ($message) use ($mail, $html, $key, $role): void {
+                $message->to($this->testEmail)->subject('[Test] '.$mail->subject)->html($html);
                 $message->getHeaders()->addTextHeader('X-Notification-Key', $key);
                 if ($role !== null) {
                     $message->getHeaders()->addTextHeader('X-Notification-Role', $role);
@@ -702,6 +763,16 @@ class NotificationSettings extends Component
         } catch (\Throwable $e) {
             \Flux::toast('Send failed: '.$e->getMessage(), variant: 'danger');
         }
+    }
+
+    /** "Leave approved", or "Missed Punch — HR Admin" for one role's text. */
+    private function editingLabel(): string
+    {
+        $role = $this->editingRoleId !== null ? NotificationRoleSetting::with('notificationSetting')->find($this->editingRoleId) : null;
+
+        return $role !== null
+            ? $role->notificationSetting->label.' — '.(app(NotificationCatalog::class)->rolesFor($role->notificationSetting->key)[$role->role] ?? $role->role)
+            : (string) NotificationSetting::find($this->editingId)?->label;
     }
 
     private function currentEditEventKey(): ?string
@@ -825,7 +896,9 @@ class NotificationSettings extends Component
         $eventLabels = NotificationSetting::query()->pluck('label', 'key');
 
         return view('livewire.settings.notification-settings', compact('settings', 'queue', 'smtp', 'logs', 'recipientList', 'aiEnabled', 'catalog', 'rbacRoles', 'departmentList', 'recipientAware', 'editingSetting',
-            'ruleDepartments', 'departmentRules', 'ruleSetting', 'history', 'historyContext', 'eventLabels'))
+            'ruleDepartments', 'departmentRules', 'ruleSetting', 'history', 'historyContext', 'eventLabels')
+            // The preview is built before the view renders: Livewire's markers would break the email's Markdown.
+            + ['editingLabel' => $this->showEditModal ? $this->editingLabel() : null, 'templatePreview' => $this->templatePreview])
             ->layout('layouts.app', ['title' => 'Notifications & Email']);
     }
 

@@ -10,6 +10,7 @@ use App\Models\LeaveRequestDay;
 use App\Models\LeaveType;
 use App\Services\Leave\CombinedLeaveService;
 use App\Services\Leave\LeaveCategory;
+use App\Services\Leave\LeaveEmailPreview;
 use App\Services\Leave\LeavePolicyEngine;
 use App\Services\Leave\LeaveYearResolver;
 use App\Services\LeaveService;
@@ -636,6 +637,37 @@ class RequestLeave extends Component
         return app(LeavePolicyEngine::class)->evaluate($employee, $type, Carbon::parse($this->startDate), Carbon::parse($end), $this->isHalfDay);
     }
 
+    /**
+     * Review step: the email this request will send, exactly as it will read,
+     * and who gets it. Null when HR files it for someone, or if it cannot be
+     * built — a preview never stands in the way of submitting.
+     *
+     * @return array{subject: string, html: string, to: array<int, string>, note: ?string}|null
+     */
+    #[Computed]
+    public function emailPreview(): ?array
+    {
+        $employee = $this->subject;
+        $type = $this->leaveTypeId ? LeaveType::find($this->leaveTypeId) : null;
+        if ($this->step !== 3 || $this->hrMode || ! $employee || ! $type) {
+            return null;
+        }
+
+        try {
+            $service = app(LeaveService::class);
+            $draft = $this->category === self::COMBINED
+                ? $service->draftCombinedRequest($employee, $type, $this->startDate, $this->endDate, $this->allocations, $this->reason, $this->chosenRecipientIds())
+                : $service->draftRequest($employee, $type, $this->startDate, $this->endDate, $this->reason,
+                    $this->isHalfDay, $this->isHalfDay ? $this->halfDayPeriod : null, notifyUserIds: $this->chosenRecipientIds());
+
+            return app(LeaveEmailPreview::class)->application($draft);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
     #[Computed]
     public function submitted(): ?LeaveRequest
     {
@@ -646,7 +678,9 @@ class RequestLeave extends Component
 
     public function render()
     {
-        return view('livewire.time-off.request-leave');
+        // Built here, before the view: while a Livewire view renders, Livewire
+        // marks every Blade condition, which breaks the email's Markdown.
+        return view('livewire.time-off.request-leave', ['emailPreview' => $this->open ? $this->emailPreview : null]);
     }
 
     /** @return array<string, mixed> */

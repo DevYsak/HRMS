@@ -4,6 +4,7 @@ namespace App\Notifications;
 
 use App\Models\LeaveRequest;
 use App\Models\User;
+use App\Notifications\Concerns\DescribesLeave;
 use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -11,6 +12,7 @@ use Illuminate\Notifications\Notification;
 
 class LeavePaymentStatusChangedNotification extends Notification implements ShouldQueue
 {
+    use DescribesLeave;
     use QueuesMail;
     use SendsMailChannel;
 
@@ -20,6 +22,11 @@ class LeavePaymentStatusChangedNotification extends Notification implements Shou
         public readonly string $toStatus,
         public readonly User $changedBy,
     ) {}
+
+    protected function leaveForEmail(): LeaveRequest
+    {
+        return $this->leaveRequest;
+    }
 
     public function via(object $notifiable): array
     {

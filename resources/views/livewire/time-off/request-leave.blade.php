@@ -422,6 +422,10 @@
                 </div>
             @endif
 
+            @if($step === 3 && $emailPreview)
+                @include('livewire.time-off.partials.email-preview', ['preview' => $emailPreview])
+            @endif
+
             {{-- STEP 4 — submitted --}}
             @if($step === 4 && $this->submitted)
                 @php $r = $this->submitted; @endphp

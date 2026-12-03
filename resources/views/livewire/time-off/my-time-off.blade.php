@@ -1544,10 +1544,18 @@
                             </div>
                         @endif
 
+                        @if($emailPreview)
+                            @include('livewire.time-off.partials.email-preview', ['preview' => $emailPreview])
+                        @endif
+
                     </form>
                 </div>
 
             <x-slot:footer>
+                <button type="button" wire:click="toggleEmailPreview" wire:loading.attr="disabled" wire:target="toggleEmailPreview" data-preview-email
+                    class="mr-auto inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-brand-700 transition-colors hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-white/5">
+                    <flux:icon.envelope class="size-4" /> {{ $showEmailPreview ? 'Hide email' : 'Preview email' }}
+                </button>
                 <button type="button" x-on:click="$wire.closeRequestModal()"
                     class="rounded-xl border border-zinc-200 px-4 py-2 text-sm font-semibold text-zinc-600 transition-colors hover:bg-zinc-50 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-700">Cancel</button>
                 {{-- Disabled while the attachment uploads (Alpine upload state above),

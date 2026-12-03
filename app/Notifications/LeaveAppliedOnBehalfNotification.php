@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\LeaveRequest;
+use App\Notifications\Concerns\DescribesLeave;
 use App\Notifications\Concerns\FormatsForRecipient;
 use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
@@ -15,6 +16,7 @@ use Illuminate\Notifications\Notification;
  */
 class LeaveAppliedOnBehalfNotification extends Notification implements ShouldQueue
 {
+    use DescribesLeave;
     use FormatsForRecipient;
     use QueuesMail;
     use SendsMailChannel;
@@ -23,6 +25,11 @@ class LeaveAppliedOnBehalfNotification extends Notification implements ShouldQue
         public readonly LeaveRequest $request,
         public readonly string $appliedBy,
     ) {}
+
+    protected function leaveForEmail(): LeaveRequest
+    {
+        return $this->request;
+    }
 
     public function via(object $notifiable): array
     {

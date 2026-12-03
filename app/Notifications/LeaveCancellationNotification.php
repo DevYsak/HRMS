@@ -3,6 +3,8 @@
 namespace App\Notifications;
 
 use App\Models\LeaveCancellationRequest;
+use App\Models\LeaveRequest;
+use App\Notifications\Concerns\DescribesLeave;
 use App\Notifications\Concerns\FormatsForRecipient;
 use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
@@ -16,6 +18,7 @@ use Illuminate\Notifications\Notification;
  */
 class LeaveCancellationNotification extends Notification implements ShouldQueue
 {
+    use DescribesLeave;
     use FormatsForRecipient;
     use QueuesMail;
     use SendsMailChannel;
@@ -28,6 +31,11 @@ class LeaveCancellationNotification extends Notification implements ShouldQueue
         public readonly LeaveCancellationRequest $cancellation,
         public readonly string $stage,
     ) {}
+
+    protected function leaveForEmail(): LeaveRequest
+    {
+        return $this->cancellation->leaveRequest;
+    }
 
     public function via(object $notifiable): array
     {

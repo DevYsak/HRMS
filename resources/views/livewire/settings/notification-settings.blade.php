@@ -18,7 +18,7 @@
 
     {{-- Sections --}}
     <div class="flex flex-wrap gap-1 border-b border-zinc-200 dark:border-white/10" role="tablist" data-notification-tabs>
-        @foreach (['modules' => ['Modules & general', 'squares-2x2'], 'departments' => ['Department rules', 'building-office-2'], 'history' => ['Email history', 'clock']] as $key => [$label, $icon])
+        @foreach (['modules' => ['Modules & general', 'squares-2x2'], 'templates' => ['Email templates', 'envelope'], 'departments' => ['Department rules', 'building-office-2'], 'history' => ['Email history', 'clock']] as $key => [$label, $icon])
             <button type="button" role="tab" wire:click="$set('tab', '{{ $key }}')" aria-selected="{{ $tab === $key ? 'true' : 'false' }}"
                 @class(['-mb-px inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-semibold transition',
                     'border-orange-500 text-orange-600 dark:text-orange-400' => $tab === $key,
@@ -197,7 +197,9 @@
                                 @endforeach
                                 <td class="whitespace-nowrap px-5 py-3 text-right">
                                     <flux:button wire:click="openRecipients({{ $s->id }})" size="xs" variant="ghost" icon="user-group">Recipients</flux:button>
-                                    <flux:button wire:click="openEdit({{ $s->id }})" size="xs" variant="ghost" icon="pencil-square">Edit</flux:button>
+                                    @if(\App\Services\Notifications\EmailTemplates::editable($s->key))
+                                        <flux:button wire:click="openEdit({{ $s->id }})" size="xs" variant="ghost" icon="pencil-square">Edit email</flux:button>
+                                    @endif
                                 </td>
                             </tr>
                             {{-- Per-role overrides: only for events that notify more than one role --}}
@@ -227,7 +229,7 @@
                                         </td>
                                     @endforeach
                                     <td class="px-5 py-2 text-right">
-                                        <flux:button wire:click="openEditRole({{ $rs->id }})" size="xs" variant="ghost" icon="pencil-square">Edit</flux:button>
+                                        <flux:button wire:click="openEditRole({{ $rs->id }})" size="xs" variant="ghost" icon="pencil-square">Edit email</flux:button>
                                     </td>
                                 </tr>
                             @endforeach
@@ -293,6 +295,10 @@
             @endif
         @endif
     </div>
+    @endif
+
+    @if($tab === 'templates')
+        @include('livewire.settings.partials.email-templates')
     @endif
 
     @if($tab === 'departments')
@@ -454,57 +460,6 @@
         </form>
     </flux:modal>
 
-    <flux:modal wire:model.self="showEditModal" class="w-full max-w-lg">
-        <div class="space-y-4">
-            <div>
-                <flux:heading size="lg">Email Template</flux:heading>
-                <flux:subheading>Override the subject and body for this notification. Leave blank to use the default.</flux:subheading>
-            </div>
-            <flux:input wire:model="custom_subject" label="Custom Subject" placeholder="Default subject" />
-            <flux:textarea wire:model="custom_body" label="Custom Body" rows="5" placeholder="Default message body" />
-            <flux:error name="custom_body" />
-
-            @if($editVariables !== [])
-                <div class="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3 text-xs dark:border-white/10 dark:bg-zinc-800/30">
-                    <div class="mb-1.5 font-bold uppercase tracking-wide text-zinc-500">Available variables</div>
-                    <div class="flex flex-wrap gap-1.5">
-                        @foreach($editVariables as $name => $description)
-                            @php($token = '{{'.$name.'}}')
-                            <span class="rounded-md bg-white px-1.5 py-0.5 font-mono text-[11px] text-orange-600 shadow-sm dark:bg-zinc-900 dark:text-orange-400"
-                                title="{{ $description }}">{{ $token }}</span>
-                        @endforeach
-                    </div>
-                </div>
-            @endif
-
-            <div class="flex items-center justify-between gap-2 border-t border-zinc-100 pt-3 dark:border-white/5">
-                <div class="flex gap-2">
-                    <flux:button wire:click="previewEdit" size="sm" variant="ghost" icon="eye">Preview</flux:button>
-                    <flux:button wire:click="sendTestFromEdit" size="sm" variant="ghost" icon="paper-airplane">Send test</flux:button>
-                </div>
-                <div class="flex justify-end gap-2">
-                    <flux:button wire:click="$set('showEditModal', false)" variant="ghost">Cancel</flux:button>
-                    <flux:button wire:click="saveEdit" variant="primary">Save</flux:button>
-                </div>
-            </div>
-        </div>
-    </flux:modal>
-
-    {{-- Preview modal --}}
-    <flux:modal wire:model.self="showPreviewModal" class="w-full max-w-lg">
-        <div class="space-y-3">
-            <flux:heading size="lg">Preview</flux:heading>
-            <flux:subheading>Rendered with sample data — never a real employee's.</flux:subheading>
-            <div class="rounded-xl border border-zinc-200 p-4 dark:border-white/10">
-                <div class="mb-2 border-b border-zinc-100 pb-2 text-sm font-bold text-zinc-900 dark:border-white/5 dark:text-white">
-                    {{ $previewSubject }}
-                </div>
-                <div class="whitespace-pre-line text-sm text-zinc-600 dark:text-zinc-300">{{ $previewBody }}</div>
-            </div>
-            <div class="flex justify-end">
-                <flux:button wire:click="$set('showPreviewModal', false)" variant="ghost">Close</flux:button>
-            </div>
-        </div>
-    </flux:modal>
+    @include('livewire.settings.partials.email-template-editor')
 
 </flux:main>

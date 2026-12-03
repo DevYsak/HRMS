@@ -4,6 +4,7 @@ namespace App\Notifications;
 
 use App\Models\LeaveRequest;
 use App\Models\User;
+use App\Notifications\Concerns\DescribesLeave;
 use App\Notifications\Concerns\NotifiesByRole;
 use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
@@ -11,16 +12,14 @@ use App\Services\Approvals\ApprovalGuard;
 use App\Services\Help\RouteAccess;
 use App\Services\Leave\LeaveRequestPresenter;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 class LeaveRequestNotification extends Notification implements ShouldQueue
 {
+    use DescribesLeave;
     use NotifiesByRole;
     use QueuesMail;
-    use SendsMailChannel {
-        toMail as private standardMail;
-    }
+    use SendsMailChannel;
 
     /** To the employee on submission, when part of the request is unpaid (not enough Earned Leave). */
     public const SUBMITTED = 'submitted';
@@ -58,7 +57,7 @@ class LeaveRequestNotification extends Notification implements ShouldQueue
         // Someone HR chose to keep informed of the decision: told about the employee, not addressed as them.
         $observer = $this->role === 'recipient';
         $type = $this->leaveRequest->leaveType->name;
-        $days = $this->leaveRequest->days;
+        $days = (float) $this->leaveRequest->days + 0;
 
         // For manager/HR (pending) we open the Team page and pass a query param
         // that the Livewire component will use to open the review modal.
@@ -207,39 +206,21 @@ class LeaveRequestNotification extends Notification implements ShouldQueue
         return $data + ['leave_request_id' => $this->leaveRequest->id];
     }
 
-    /**
-     * The standard email with the request's facts under it: who, which leave,
-     * the dates and length, the Earned Leave available when it was applied
-     * for, the paid / unpaid split and — once decided — the decision and the
-     * remarks. An admin's custom subject / body (Notifications & Email) still
-     * replaces the opening text.
-     */
-    public function toMail(object $notifiable): MailMessage
+    protected function leaveForEmail(): LeaveRequest
     {
-        $message = $this->standardMail($notifiable);
-        $request = $this->leaveRequest->loadMissing(['employee.user', 'leaveType', 'reviewer']);
-        $n = fn ($v) => (string) (round((float) $v, 2) + 0);
-        $snapshot = $request->balance_snapshot ?? [];
-        $decided = $this->event === null && in_array($this->statusAtDispatch, ['approved', 'rejected'], true);
-        $dates = $request->start_date->format('d M Y').($request->end_date->ne($request->start_date) ? ' – '.$request->end_date->format('d M Y') : '');
+        return $this->leaveRequest;
+    }
 
-        $details = array_values(array_filter([
-            '**Employee:** '.($request->employee?->user?->name ?? 'Employee').($request->employee?->employee_id ? ' ('.$request->employee->employee_id.')' : ''),
-            '**Leave:** '.($request->leaveType?->name ?? 'Leave'),
-            '**Dates:** '.$dates,
-            '**Duration:** '.$n($request->days).' day(s)'.($request->is_half_day ? ' (half day)' : ''),
-            isset($snapshot['available_for_request'])
-                ? '**'.($snapshot['balance_type'] ?? 'Earned Leave').' available when applied:** '.$n($snapshot['available_for_request']).' day(s)'
-                : null,
-            '**Paid / unpaid:** '.$n(LeaveRequestPresenter::paid($request)).' paid · '.$n(LeaveRequestPresenter::unpaid($request)).' unpaid (Leave Without Pay)',
-            $decided ? '**Decision:** '.ucfirst($this->statusAtDispatch).($request->reviewer ? ' by '.$request->reviewer->name : '') : null,
-            $decided && $request->reviewer_comment ? '**Remarks:** '.$request->reviewer_comment : null,
-        ]));
-        $message->introLines = array_merge($message->introLines, $details);
+    /** The decision it announces, not one taken while it was queued; a message reports the request as it stands. */
+    protected function leaveStatusForEmail(): ?string
+    {
+        return $this->event === 'message' ? null : $this->statusAtDispatch;
+    }
 
-        // The X-Notification-Context header (the email history's link to the
-        // request) is stamped by SendsMailChannel from mailContext().
-        return $message;
+    /** People only kept informed are not shown the employee's balance. */
+    protected function leaveBalanceForEmail(): bool
+    {
+        return $this->role !== 'recipient';
     }
 
     /**
@@ -261,7 +242,7 @@ class LeaveRequestNotification extends Notification implements ShouldQueue
     {
         return match (true) {
             $this->event === 'message' => null,
-            $this->event === self::SUBMITTED => 'submitted',
+            $this->event === self::SUBMITTED => 'unpaid',
             in_array($this->statusAtDispatch, ['pending', 'pending_hr', 'pending_manager'], true) => 'submitted',
             $this->statusAtDispatch === 'approved' => 'approved',
             $this->statusAtDispatch === 'rejected' => 'rejected',

@@ -2,7 +2,9 @@
 
 namespace App\Notifications;
 
+use App\Models\LeaveRequest;
 use App\Models\LeaveRequestRevision;
+use App\Notifications\Concerns\DescribesLeave;
 use App\Notifications\Concerns\FormatsForRecipient;
 use App\Notifications\Concerns\QueuesMail;
 use App\Notifications\Concerns\SendsMailChannel;
@@ -15,6 +17,7 @@ use Illuminate\Notifications\Notification;
  */
 class LeaveRevisionNotification extends Notification implements ShouldQueue
 {
+    use DescribesLeave;
     use FormatsForRecipient;
     use QueuesMail;
     use SendsMailChannel;
@@ -32,6 +35,11 @@ class LeaveRevisionNotification extends Notification implements ShouldQueue
         public readonly LeaveRequestRevision $revision,
         public readonly string $stage,
     ) {}
+
+    protected function leaveForEmail(): LeaveRequest
+    {
+        return $this->revision->leaveRequest;
+    }
 
     public function via(object $notifiable): array
     {

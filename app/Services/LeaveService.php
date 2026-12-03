@@ -371,28 +371,8 @@ class LeaveService
             }
         }
 
-        $request = LeaveRequest::create([
-            'employee_id' => $employee->id,
-            'leave_type_id' => $leaveType->id,
-            'start_date' => $startDate,
-            'end_date' => $endDate,
-            'is_half_day' => $isHalfDay,
-            'half_day_period' => $isHalfDay ? $halfDayPeriod : null,
-            'days' => $days,
-            'reason' => $reason,
-            'requested_leave_status' => $requestedLeaveStatus,
-            'approved_leave_status' => null,
-            'attachment_path' => $attachmentPath,
-            'status' => 'pending',
-            'lwp_days' => $evaluation !== null && $evaluation['lwp_days'] > 0 ? $evaluation['lwp_days'] : null,
-            'approval_path' => $evaluation['approval_steps'] ?? null,
-            // V2: the reason stays in leave_type_id; the balance it charges
-            // (the shared Earned Leave balance for a Sick or Casual reason).
-            'main_category' => $evaluation['category'] ?? null,
-            'notify_user_ids' => $this->cleanNotifyIds($notifyUserIds, $employee),
-            'balance_leave_type_id' => $evaluation['balance_leave_type_id'] ?? null,
-            'balance_snapshot' => $evaluation !== null ? $this->balanceSnapshot($evaluation['projection'] ?? null, (float) $evaluation['paid_days'], (float) $evaluation['lwp_days']) : null,
-        ]);
+        $request = LeaveRequest::create($this->requestAttributes($employee, $leaveType, $startDate, $endDate, $isHalfDay, $halfDayPeriod,
+            $days, $reason, $requestedLeaveStatus, $evaluation, $notifyUserIds) + ['attachment_path' => $attachmentPath]);
 
         foreach ($attachments as $file) {
             if (empty($file['path'])) {
@@ -410,6 +390,88 @@ class LeaveService
         $this->notifyNewRequest($request, $employee, $startDate);
 
         return $request;
+    }
+
+    /**
+     * A new request's own values — the same for the request and for the
+     * draft its email is previewed from (draftRequest).
+     *
+     * @param  array<string, mixed>|null  $evaluation  Leave V2: LeaveRequestEvaluator::evaluate()
+     * @param  array<int, int|string>  $notifyUserIds
+     * @return array<string, mixed>
+     */
+    private function requestAttributes(Employee $employee, LeaveType $leaveType, string $startDate, string $endDate, bool $isHalfDay, ?string $halfDayPeriod,
+        float $days, string $reason, string $requestedLeaveStatus, ?array $evaluation, array $notifyUserIds): array
+    {
+        return [
+            'employee_id' => $employee->id,
+            'leave_type_id' => $leaveType->id,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'is_half_day' => $isHalfDay,
+            'half_day_period' => $isHalfDay ? $halfDayPeriod : null,
+            'days' => $days,
+            'reason' => $reason,
+            'requested_leave_status' => $requestedLeaveStatus,
+            'approved_leave_status' => null,
+            'status' => 'pending',
+            'lwp_days' => $evaluation !== null && $evaluation['lwp_days'] > 0 ? $evaluation['lwp_days'] : null,
+            'approval_path' => $evaluation['approval_steps'] ?? null,
+            // V2: the reason stays in leave_type_id; the balance it charges
+            // (the shared Earned Leave balance for a Sick or Casual reason).
+            'main_category' => $evaluation['category'] ?? null,
+            'notify_user_ids' => $this->cleanNotifyIds($notifyUserIds, $employee),
+            'balance_leave_type_id' => $evaluation['balance_leave_type_id'] ?? null,
+            'balance_snapshot' => $evaluation !== null ? $this->balanceSnapshot($evaluation['projection'] ?? null, (float) $evaluation['paid_days'], (float) $evaluation['lwp_days']) : null,
+        ];
+    }
+
+    /**
+     * The request submitRequest() would store, unsaved, for previewing its
+     * email. Nothing is checked, written or sent: submitting still decides.
+     *
+     * @param  array<int, int|string>  $notifyUserIds
+     */
+    public function draftRequest(Employee $employee, LeaveType $leaveType, string $startDate, string $endDate, string $reason,
+        bool $isHalfDay = false, ?string $halfDayPeriod = null, string $requestedLeaveStatus = 'paid', array $notifyUserIds = []): LeaveRequest
+    {
+        $start = Carbon::parse($startDate);
+        $end = Carbon::parse($endDate);
+        if (! $isHalfDay) {
+            [$start, $end] = $this->resolveSandwichBridge($employee, $leaveType, $start, $end);
+        }
+
+        $evaluation = null;
+        if (LeavePolicyEngine::enabled()) {
+            $evaluation = app(LeaveRequestEvaluator::class)->evaluate($employee, $leaveType, $start, $end, $isHalfDay);
+            $requestedLeaveStatus = LeaveCategory::of($leaveType) === LeaveCategory::UNPAID ? 'unpaid' : 'paid';
+        }
+        $days = $evaluation['charged_days']
+            ?? ($isHalfDay ? 0.5 : $this->calculateLeaveDays($start, $end, (bool) $leaveType->is_sandwich_applicable, (int) $leaveType->sandwich_min_days));
+
+        return $this->draft($employee, $leaveType, $this->requestAttributes($employee, $leaveType, $start->toDateString(), $end->toDateString(),
+            $isHalfDay, $halfDayPeriod, (float) $days, $reason, $requestedLeaveStatus, $evaluation, $notifyUserIds));
+    }
+
+    /**
+     * draftRequest() for a Combined Leave request.
+     *
+     * @param  array<string, array{type?: string, session?: ?string}>  $allocations
+     * @param  array<int, int|string>  $notifyUserIds
+     */
+    public function draftCombinedRequest(Employee $employee, LeaveType $reason, string $startDate, string $endDate, array $allocations, string $reasonText, array $notifyUserIds = []): LeaveRequest
+    {
+        $start = Carbon::parse($startDate)->startOfDay();
+        $end = Carbon::parse($endDate)->startOfDay();
+        $evaluation = app(CombinedLeaveService::class)->evaluate($employee, $reason, $start, $end, $allocations);
+
+        return $this->draft($employee, $reason, $this->combinedAttributes($employee, $reason, $start, $end, $evaluation, $reasonText, $notifyUserIds));
+    }
+
+    /** @param  array<string, mixed>  $attributes */
+    private function draft(Employee $employee, LeaveType $leaveType, array $attributes): LeaveRequest
+    {
+        return (new LeaveRequest($attributes))->setRelation('employee', $employee)->setRelation('leaveType', $leaveType);
     }
 
     /**
@@ -466,28 +528,8 @@ class LeaveService
         }
 
         $request = DB::transaction(function () use ($employee, $reason, $start, $end, $evaluation, $reasonText, $attachments, $actor, $notifyUserIds) {
-            $request = LeaveRequest::create([
-                'employee_id' => $employee->id,
-                'leave_type_id' => $reason->id,
-                'start_date' => $start->toDateString(),
-                'end_date' => $end->toDateString(),
-                'is_half_day' => false,
-                'half_day_period' => null,
-                'days' => $evaluation['charged_units'],
-                'reason' => $reasonText,
-                // Payroll treatment comes from the date allocation, never a choice here.
-                'requested_leave_status' => $evaluation['paid_units'] > 0 ? 'paid' : 'unpaid',
-                'approved_leave_status' => null,
-                'attachment_path' => $attachments[0]['path'] ?? null,
-                'status' => 'pending',
-                'lwp_days' => $evaluation['unpaid_units'] > 0 ? $evaluation['unpaid_units'] : null,
-                'approval_path' => $evaluation['approval_steps'],
-                'main_category' => $evaluation['category'],
-                'balance_leave_type_id' => $evaluation['balance_leave_type_id'],
-                'request_mode' => LeaveRequest::MODE_COMBINED,
-                'notify_user_ids' => $this->cleanNotifyIds($notifyUserIds, $employee),
-                'balance_snapshot' => $this->balanceSnapshot($evaluation['projection'] ?? null, (float) $evaluation['paid_units'], (float) $evaluation['unpaid_units']),
-            ]);
+            $request = LeaveRequest::create($this->combinedAttributes($employee, $reason, $start, $end, $evaluation, $reasonText, $notifyUserIds)
+                + ['attachment_path' => $attachments[0]['path'] ?? null]);
 
             foreach ($evaluation['rows'] as $row) {
                 $request->dayAllocations()->create([
@@ -536,6 +578,38 @@ class LeaveService
         $this->notifyNewRequest($request, $employee, $start->toDateString());
 
         return $request->fresh(['dayAllocations', 'leaveType']);
+    }
+
+    /**
+     * A Combined Leave request's own values, shared with its draft.
+     *
+     * @param  array<string, mixed>  $evaluation  CombinedLeaveService::evaluate()
+     * @param  array<int, int|string>  $notifyUserIds
+     * @return array<string, mixed>
+     */
+    private function combinedAttributes(Employee $employee, LeaveType $reason, Carbon $start, Carbon $end, array $evaluation, string $reasonText, array $notifyUserIds): array
+    {
+        return [
+            'employee_id' => $employee->id,
+            'leave_type_id' => $reason->id,
+            'start_date' => $start->toDateString(),
+            'end_date' => $end->toDateString(),
+            'is_half_day' => false,
+            'half_day_period' => null,
+            'days' => $evaluation['charged_units'],
+            'reason' => $reasonText,
+            // Payroll treatment comes from the date allocation, never a choice here.
+            'requested_leave_status' => $evaluation['paid_units'] > 0 ? 'paid' : 'unpaid',
+            'approved_leave_status' => null,
+            'status' => 'pending',
+            'lwp_days' => $evaluation['unpaid_units'] > 0 ? $evaluation['unpaid_units'] : null,
+            'approval_path' => $evaluation['approval_steps'],
+            'main_category' => $evaluation['category'],
+            'balance_leave_type_id' => $evaluation['balance_leave_type_id'],
+            'request_mode' => LeaveRequest::MODE_COMBINED,
+            'notify_user_ids' => $this->cleanNotifyIds($notifyUserIds, $employee),
+            'balance_snapshot' => $this->balanceSnapshot($evaluation['projection'] ?? null, (float) $evaluation['paid_units'], (float) $evaluation['unpaid_units']),
+        ];
     }
 
     /**
@@ -602,15 +676,32 @@ class LeaveService
         ];
     }
 
-    /**
-     * Notify approvers of a new request — reporting manager + dept head + all
-     * in-scope HR, plus the team lead/backup chain (v4 Part 3.2) when the
-     * employee is on an active team. Deduplicated by user id.
-     */
+    /** Tell everyone concerned about a new request (applicationRecipients). */
     private function notifyNewRequest(LeaveRequest $request, Employee $employee, string $startDate): void
     {
         $request->load(['employee.user', 'leaveType']);
+        $notification = new LeaveRequestNotification($request);
 
+        foreach ($this->applicationRecipients($request, $employee, $startDate) as $recipient) {
+            $recipient['user']->notify($notification->forRole($recipient['role']));
+        }
+
+        // Not enough Earned Leave: the employee is told which days are unpaid and why.
+        if ((float) ($request->lwp_days ?? 0) > 0 && $employee->user) {
+            $employee->user->notify((new LeaveRequestNotification($request, LeaveRequestNotification::SUBMITTED))->forRole('employee'));
+        }
+    }
+
+    /**
+     * Who is told about a new request, and as what — reporting manager + dept
+     * head + all in-scope HR, plus the team lead/backup chain (v4 Part 3.2)
+     * when the employee is on an active team. Deduplicated by user id. Also
+     * used, with an unsaved draft, to say who a request's email will reach.
+     *
+     * @return Collection<int, array{user: User, role: string}>
+     */
+    public function applicationRecipients(LeaveRequest $request, Employee $employee, string $startDate): Collection
+    {
         $recipients = collect();
         $push = function (?User $u) use ($recipients) {
             if ($u && ! $recipients->contains(fn (User $r) => $r->id === $u->id)) {
@@ -651,20 +742,13 @@ class LeaveService
         // being notified as, so all three can be configured separately;
         // someone the rules added is told about the request, not asked to decide.
         $managerId = $employee->manager_id;
-        $recipients->each(fn (User $u) => $u->notify(
-            $notification->forRole(match (true) {
-                $managerId !== null && $u->id === $managerId => 'manager',
-                \in_array($u->role?->value ?? $u->role, ['hr_admin', 'super_admin'], true) => 'hr_admin',
-                \in_array($u->id, $chainIds, true) => 'approver',
-                default => 'recipient',
-            })
-        ));
 
-        // Not enough Earned Leave: the employee is told which days are unpaid and why.
-        if ((float) ($request->lwp_days ?? 0) > 0 && $employee->user) {
-            $employee->user->notify((new LeaveRequestNotification($request, LeaveRequestNotification::SUBMITTED))->forRole('employee'));
-        }
-
+        return $recipients->map(fn (User $u) => ['user' => $u, 'role' => match (true) {
+            $managerId !== null && $u->id === $managerId => 'manager',
+            \in_array($u->role?->value ?? $u->role, ['hr_admin', 'super_admin'], true) => 'hr_admin',
+            \in_array($u->id, $chainIds, true) => 'approver',
+            default => 'recipient',
+        }]);
     }
 
     /**

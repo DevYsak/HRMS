@@ -25,6 +25,7 @@ use App\Services\Leave\EmployeeLeaveOverviewService;
 use App\Services\Leave\LeaveAssistantService;
 use App\Services\Leave\LeaveBalanceCalculator;
 use App\Services\Leave\LeaveCancellationService;
+use App\Services\Leave\LeaveEmailPreview;
 use App\Services\Leave\LeavePolicyEngine;
 use App\Services\Leave\LeaveRequestAccess;
 use App\Services\Leave\LeaveRequestRevisionService;
@@ -38,6 +39,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -89,6 +91,9 @@ class MyTimeOff extends Component
     public string $reason = '';
 
     public string $employee_remarks = '';
+
+    /** The email preview under the form is open. */
+    public bool $showEmailPreview = false;
 
     /** Single supporting document (max 5 MB), previewed before submit. */
     public $attachment = null;
@@ -340,7 +345,7 @@ class MyTimeOff extends Component
         $this->reset([
             'leave_type_id', 'start_date', 'end_date', 'is_half_day',
             'half_day_period', 'requested_leave_status', 'reason',
-            'employee_remarks', 'attachment', 'notifyUserIds', 'recipientSearch',
+            'employee_remarks', 'attachment', 'notifyUserIds', 'recipientSearch', 'showEmailPreview',
         ]);
         $this->resetErrorBag();
         $this->resetValidation();
@@ -525,6 +530,35 @@ class MyTimeOff extends Component
         $this->closeRequestModal();
         \Flux::toast('Leave request submitted successfully.');
         $this->resetPage();
+    }
+
+    /** Show the email this request will send, once the form is complete; hide it again. */
+    public function toggleEmailPreview(): void
+    {
+        if (! $this->showEmailPreview) {
+            $this->validate();
+        }
+        $this->showEmailPreview = ! $this->showEmailPreview;
+    }
+
+    /** @return array{subject: string, html: string, to: array<int, string>, note: ?string}|null */
+    #[Computed]
+    public function emailPreview(): ?array
+    {
+        $employee = Auth::user()->employee;
+        $type = $this->chosenLeaveType();
+        if (! $this->showEmailPreview || ! $employee || ! $type || $this->reason === '' || $this->end_date < $this->start_date) {
+            return null;
+        }
+
+        try {
+            return app(LeaveEmailPreview::class)->application(app(LeaveService::class)->draftRequest($employee, $type, $this->start_date, $this->end_date, $this->reason,
+                $this->is_half_day, $this->half_day_period ?: null, $this->requested_leave_status, $this->chosenRecipientIds()));
+        } catch (\Throwable $e) {
+            report($e);
+
+            return null;
+        }
     }
 
     // ================================================================
@@ -890,6 +924,8 @@ class MyTimeOff extends Component
     public function render()
     {
         $employee = Auth::user()->employee;
+        // Built before the view renders: Livewire's markers would break the email's Markdown.
+        $emailPreview = $this->emailPreview;
 
         // The single source for every balance figure on this page (and the
         // dashboard): LeaveBalanceCalculator through EmployeeLeaveOverviewService,
@@ -1232,6 +1268,7 @@ class MyTimeOff extends Component
             : null;
 
         return view('livewire.time-off.my-time-off', [
+            'emailPreview' => $emailPreview,
             'assistant' => $assistant,
             'assistantAiAvailable' => $assistant !== null && app(AiAssistant::class)->enabledForUser(Auth::user()),
             'balances' => $balances,

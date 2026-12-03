@@ -22,6 +22,7 @@ use App\Notifications\MissedPunchNotification;
 use App\Notifications\MissedPunchWeeklyWarningNotification;
 use App\Notifications\MissingCheckoutNotification;
 use App\Notifications\RegularisationReviewedNotification;
+use App\Services\Leave\LeaveEmailDetails;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Facades\File;
@@ -199,6 +200,8 @@ class NotificationCatalog
     public const STAGES = [
         'App\Notifications\LeaveRequestNotification' => [
             'submitted' => 'Leave application',
+            // The employee's own notice, worded for them — never the copy HR gets.
+            'unpaid' => 'Leave application with unpaid days (to the employee)',
             'approved' => 'Leave approved',
             'rejected' => 'Leave rejected',
             'cancelled' => 'Leave cancelled',
@@ -208,6 +211,26 @@ class NotificationCatalog
             'rejected' => 'Missed punch (regularisation) rejected',
         ],
     ];
+
+    /**
+     * Which of its event's roles a stage is sent to, where that is not all of
+     * them: HR is asked about an application, the employee is told the
+     * decision. For showing who a template reaches; the senders decide.
+     *
+     * @var array<string, array<int, string>>
+     */
+    private const STAGE_ROLES = [
+        'App\Notifications\LeaveRequestNotification@submitted' => ['manager', 'hr_admin', 'super_admin', 'approver', 'recipient'],
+        'App\Notifications\LeaveRequestNotification@unpaid' => ['employee'],
+        'App\Notifications\LeaveRequestNotification@approved' => ['employee', 'recipient'],
+        'App\Notifications\LeaveRequestNotification@rejected' => ['employee', 'recipient'],
+    ];
+
+    /** Whether this event or stage is ever sent to the role. */
+    public static function reachesRole(string $key, string $role): bool
+    {
+        return in_array($role, self::STAGE_ROLES[$key] ?? [$role], true);
+    }
 
     /** "FQCN@stage", or the class itself when there is no stage. */
     public static function stageKey(string $class, ?string $stage): string
@@ -373,7 +396,7 @@ class NotificationCatalog
         ],
     ];
 
-    /** Offered to every event that has no entry of its own in VARIABLES. */
+    /** Offered to every event, whatever it adds in VARIABLES. */
     private const DEFAULT_VARIABLES = [
         'employee_name' => "The subject employee's name",
         'action_url' => 'Link to the relevant record',
@@ -420,6 +443,52 @@ class NotificationCatalog
     }
 
     /**
+     * A made-up leave request at the stage the template is for.
+     *
+     * @return array<string, string>
+     */
+    private function leaveSample(string $key): array
+    {
+        $start = now()->addWeeks(2)->startOfWeek();
+        $end = $start->copy()->addDays(2);
+        $toEmployee = ['recipient_name' => 'Jordan Lee'];
+        $decided = $toEmployee + ['decided_by' => 'Priya Sharma', 'decided_on' => now()->format('d M Y')];
+
+        $stage = match (Str::after($key, '@')) {
+            'unpaid' => $toEmployee + [
+                'title' => 'Leave submitted — part of it is unpaid',
+                'message' => 'Your Casual Leave request for 3 day(s) was submitted: 2 day(s) paid from your Earned Leave and 1 day(s) unpaid (Leave Without Pay), because only 2 day(s) of Earned Leave were available.',
+                'paid_status' => '2 days paid, 1 day unpaid (Leave Without Pay)', 'paid_days' => '2', 'unpaid_days' => '1',
+                'remaining_balance' => '0 days of Earned Leave',
+            ],
+            'approved' => $decided + [
+                'title' => 'Leave Approved ✓', 'message' => 'Your Casual Leave request for 3 day(s) has been approved.',
+                'status' => 'Approved', 'remarks' => 'Enjoy your break.',
+            ],
+            'rejected' => $decided + [
+                'title' => 'Leave Rejected', 'message' => 'Your Casual Leave request for 3 day(s) was rejected.',
+                'status' => 'Rejected', 'remarks' => 'Two people are already away that week.', 'remaining_balance' => '5 days of Earned Leave',
+            ],
+            'cancelled' => [
+                'title' => 'Leave Cancelled', 'message' => 'Jordan Lee cancelled their Casual Leave request for 3 day(s).',
+                'status' => 'Cancelled', 'remaining_balance' => '5 days of Earned Leave',
+            ],
+            default => [],
+        };
+
+        return $stage + [
+            'title' => 'New Leave Request', 'message' => 'Jordan Lee requested 3 day(s) of Casual Leave.',
+            'employee_details' => 'Jordan Lee (CNS042)', 'employee_name' => 'Jordan Lee', 'employee_code' => 'CNS042',
+            'department' => 'Operations', 'designation' => 'Operations Executive', 'leave_type' => 'Casual Leave (Earned Leave)',
+            'leave_dates' => $start->format('d M Y').' – '.$end->format('d M Y'), 'start_date' => $start->format('d M Y'), 'end_date' => $end->format('d M Y'),
+            'duration' => '3 days', 'paid_status' => 'Paid', 'paid_days' => '3', 'unpaid_days' => '0',
+            'status' => 'Waiting for approval', 'decided_by' => '', 'decided_on' => '', 'remarks' => '',
+            'remaining_balance' => '2 days of Earned Leave', 'leave_reason' => 'Family function',
+            'applied_on' => now()->format('d M Y'), 'reference' => 'LR-0042',
+        ];
+    }
+
+    /**
      * Dummy values to render a Preview or Send Test with. Every variable the
      * event offers gets a value, even one with no curated sample.
      *
@@ -427,7 +496,16 @@ class NotificationCatalog
      */
     public function sampleDataFor(string $key): array
     {
-        $curated = $this->samples()[$key] ?? $this->samples()[self::parentKey($key)] ?? [];
+        $curated = $this->samples()[$key] ?? $this->samples()[self::parentKey($key)]
+            ?? (EmailTemplates::isLeave($key) ? $this->leaveSample($key) : []);
+        $curated += [
+            'title' => NotificationSetting::for($key)?->label ?? 'Notification',
+            'message' => 'The standard text of this notification appears here.',
+            'recipient_name' => 'Priya Sharma',
+            'employee_name' => 'Jordan Lee',
+            'action_url' => url('/'),
+            'company_name' => (string) config('app.name'),
+        ];
         $variables = $this->variablesFor($key);
 
         $generic = [];
@@ -612,7 +690,10 @@ class NotificationCatalog
      */
     public function variablesFor(string $key): array
     {
-        return self::VARIABLES[$key] ?? self::VARIABLES[self::parentKey($key)] ?? self::DEFAULT_VARIABLES;
+        $own = self::VARIABLES[$key] ?? self::VARIABLES[self::parentKey($key)]
+            ?? (EmailTemplates::isLeave($key) ? LeaveEmailDetails::VARIABLES : []);
+
+        return EmailTemplates::VARIABLES + $own + self::DEFAULT_VARIABLES;
     }
 
     /**

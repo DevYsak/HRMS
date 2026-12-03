@@ -12,7 +12,11 @@
 
 {{-- Intro Lines --}}
 @foreach ($introLines as $line)
+@if ($line instanceof \App\Support\EmailDetails)
+<x-mail::details :rows="$line->rows" />
+@else
 {{ $line }}
+@endif
 
 @endforeach
 
