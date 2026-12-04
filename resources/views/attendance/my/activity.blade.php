@@ -111,8 +111,8 @@
                 </button>
                 @if($activeBreak)
                     <button type="button" wire:click="endBreak" class="{{ $ui['btn'] }}"><flux:icon.play class="size-4" /> End Break</button>
-                @else
-                    <button type="button" wire:click="startBreak" class="{{ $ui['btn'] }}"><flux:icon.pause class="size-4" /> Start Break</button>
+                @elseif(! $breakOutsideShift)
+                    <button type="button" wire:click="startBreak" class="{{ $ui['btn'] }}" data-start-break><flux:icon.pause class="size-4" /> Start Break</button>
                 @endif
             @endif
 

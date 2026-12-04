@@ -10,7 +10,9 @@ use App\Models\BreakLog;
 use App\Services\Attendance\AttendanceCalculator;
 use App\Services\Attendance\HolidayResolver;
 use App\Services\Attendance\MissedPunchTracker;
+use App\Services\Attendance\ShiftResolver;
 use App\Services\Attendance\WorkingDayResolver;
+use App\Services\AttendanceService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 
@@ -127,6 +129,8 @@ trait ShowsTodayActivity
         $autoClosed = ($todayCalc['source'] ?? null) === AttendanceCalculator::SOURCE_AUTO_CHECKOUT;
         $missingOut = ! $isLive && ! $autoClosed && ((bool) ($todayCalc['missing_checkout'] ?? false) || (bool) ($pj['missing_out'] ?? false));
         $isIn = $todayAttendance && ! $todayAttendance->check_out;
+        $employee = Auth::user()->employee;
+        $resolvedShift = $employee ? app(ShiftResolver::class)->resolve($employee, Carbon::today()->toDateString()) : null;
 
         // Alerts that need action ("worked beyond shift" is information, not an issue).
         $issues = collect($this->attendanceAlerts)->reject(fn (array $a) => ($a['type'] ?? '') === 'overtime');
@@ -185,6 +189,11 @@ trait ShowsTodayActivity
             'todayRow' => $this->todayDayStatus(),
             'liveStartMs' => $liveStartMs,
             'liveBaseMin' => $liveBaseMin,
+            // The Break button is offered only during the shift.
+            'breakOutsideShift' => $todayAttendance ? app(AttendanceService::class)->outsideShiftReason($todayAttendance) : null,
+            // Whether stepping out at a moment (ms) is a break: during the shift, at its break time.
+            'isBreakTime' => fn (int $ms): bool => $resolvedShift === null
+                || $resolvedShift->isBreakTime(Carbon::createFromTimestampMs($ms, config('app.timezone'))),
             'shiftWindow' => (! $this->shiftUnassigned && $shift?->start_time && $shift?->end_time)
                 ? Carbon::parse($shift->start_time)->toImmutable()->userTime().' – '.Carbon::parse($shift->end_time)->toImmutable()->userTime()
                 : null,
@@ -387,7 +396,9 @@ trait ShowsTodayActivity
             'total' => $firstIn !== null && $ctx['workedMin'] > 0 ? [
                 'since' => $firstIn,
                 'elapsed' => $this->gapLabel($ctx['workedMin']),
-                'outside' => $ctx['breakMin'] + $ctx['awayMin'] > 0 ? $this->gapLabel($ctx['breakMin'] + $ctx['awayMin']) : null,
+                // All the time out today, as the strip shows it — before and after the shift too.
+                'outside' => ($out = collect($events)->filter(fn (array $e) => in_array($e['gap']['where'] ?? null, ['outside', 'break'], true))->sum('gap.minutes')) > 0
+                    ? $this->gapLabel((int) $out) : null,
             ] : null,
             'shift_end' => $state === 'working' && $ctx['shiftWindow'] ? Carbon::parse($this->shift->end_time)->format('h:i A') : null,
             // Punches missed this calendar month against the monthly allowance.

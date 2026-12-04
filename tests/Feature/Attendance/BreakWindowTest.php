@@ -29,7 +29,8 @@ use Livewire\Livewire;
  * A shift's break time + break length is its break window: time out inside
  * it is break, time out before or after it is time away (informational —
  * worked time is still first IN to last OUT). Without a break time every
- * step-out counts as break, as before.
+ * step-out during the shift counts as break. Time out before the shift
+ * starts or after it ends is neither.
  *
  * Shift 10:30–19:30, break 14:00 for 60 minutes. Face = IN, ID card = OUT.
  */
@@ -47,6 +48,22 @@ function bwPunches(Employee $employee, string $date, array $punches): void
 function bwDay(Employee $employee, string $date): void
 {
     bwPunches($employee, $date, ['10:30:00' => 'face', '12:10:00' => 'id_card', '12:25:00' => 'face', '13:40:00' => 'id_card', '14:50:00' => 'face', '19:35:00' => 'id_card']);
+}
+
+/**
+ * An employee on a shift of their own, set up as given from the start. A
+ * shift changed during a test is not a way to get one: the shift history
+ * dates changes by the database clock, so the change would only "apply" from
+ * the real today on, whatever day the test travels to.
+ *
+ * @param  array<string, mixed>  $shift
+ */
+function bwOwnShift(array $shift): Employee
+{
+    $setting = ShiftSetting::create($shift + ['name' => 'Own shift '.uniqid(), 'grace_minutes' => 5, 'standard_hours' => 9, 'ot_threshold_hours' => 9, 'break_duration' => 60]);
+
+    return Employee::factory()->create(['user_id' => User::factory()->create()->id, 'department_id' => test()->dept->id, 'status' => 'active',
+        'shift_id' => $setting->id, 'joining_date' => '2024-01-01']);
 }
 
 beforeEach(function () {
@@ -87,9 +104,10 @@ test('the day\'s break is only the time inside the break window; the rest is tim
         ->and($day->excessBreak)->toBeTrue()                    // 85 minutes out in all
         ->and(Attendance::where('employee_id', $this->employee->id)->value('break_minutes'))->toBe(50);
 
-    // Without a break time every step-out is break, as before.
-    $this->shift->update(['break_start_time' => null]);
-    $day = app(AttendanceCalculator::class)->forDay($this->employee->fresh(), '2026-12-02');
+    // Without a break time every step-out during the shift is break.
+    $noBreak = bwOwnShift(['start_time' => '10:30:00', 'end_time' => '19:30:00']);
+    bwDay($noBreak, '2026-12-02');
+    $day = app(AttendanceCalculator::class)->forDay($noBreak, '2026-12-02');
     expect([$day->breakMinutes, $day->awayMinutes, $day->workedMinutes])->toBe([85, 0, 545]);
 });
 
@@ -150,6 +168,82 @@ test('the web Break button starts a break only during the shift\'s break time', 
     expect($service->breakClosedReason($attendance))->toBe('Your break time today was 02:00 PM – 03:00 PM.')
         ->and($service->startBreak($attendance))->toBeNull()
         ->and(BreakLog::count())->toBe(1);
+});
+
+// ── Only time out during the shift is a break (4 Dec 2026) ─────────────
+
+test('time out before the shift starts or after it ends is not a break', function () {
+    $shift = app(ShiftResolver::class)->resolve(bwOwnShift(['start_time' => '10:30:00', 'end_time' => '19:30:00']), Carbon::parse('2026-12-02'));
+    $at = fn (string $time) => Carbon::parse("2026-12-02 {$time}");
+
+    expect($shift->splitTimeOut($at('09:42'), $at('09:54')))->toBe([0, 0])      // before the 10:30 start
+        ->and($shift->splitTimeOut($at('10:20'), $at('10:45')))->toBe([15, 0])  // the part after 10:30
+        ->and($shift->splitTimeOut($at('12:10'), $at('12:25')))->toBe([15, 0])
+        ->and($shift->splitTimeOut($at('19:40'), $at('19:55')))->toBe([0, 0])   // after the 19:30 end
+        ->and($shift->isBreakTime($at('09:42')))->toBeFalse()
+        ->and($shift->isBreakTime($at('12:10')))->toBeTrue()
+        ->and($shift->isBreakTime($at('19:40')))->toBeFalse();
+
+    // With a break time too: away during the shift, nothing outside it.
+    $shift = app(ShiftResolver::class)->resolve($this->employee, Carbon::parse('2026-12-02'));
+    expect($shift->splitTimeOut($at('09:42'), $at('09:54')))->toBe([0, 0])
+        ->and($shift->splitTimeOut($at('10:00'), $at('10:45')))->toBe([0, 15]);
+});
+
+test('an employee who steps out before the shift starts has no break that day', function () {
+    // The reported day: shift 10:00–19:00, Face IN 09:26, card OUT 09:42, Face IN 09:54, still working at 11:58.
+    $employee = bwOwnShift(['start_time' => '10:00:00', 'end_time' => '19:00:00']);
+    $this->travelTo(Carbon::parse('2026-12-04 11:58:00'));
+    bwPunches($employee, '2026-12-04', ['09:26:00' => 'face', '09:42:00' => 'id_card', '09:54:00' => 'face']);
+
+    $day = app(AttendanceCalculator::class)->forDay($employee, '2026-12-04');
+    expect([$day->breakMinutes, $day->awayMinutes, $day->workedMinutes])->toBe([0, 0, 152]);   // worked still from the first IN
+
+    Livewire::actingAs($employee->user)->test(AttendanceTracker::class)
+        ->assertDontSeeHtml('data-today-break')
+        ->assertDontSeeHtml('data-kpi-break')
+        ->assertSeeHtml('data-start-break')                       // during the shift: a break can be taken
+        ->assertSeeInOrder(['12m', 'outside', '09:54 AM'])        // the strip still shows the time out
+        ->assertSeeInOrder(['Total time since 09:26 AM:', '2h 32m', 'outside', '12m'])
+        ->assertSee('Stepped out')->assertDontSee('Break Out');   // the punches drawer
+
+    // Out during the shift: now there is a break.
+    $this->travelTo(Carbon::parse('2026-12-04 13:30:00'));
+    bwPunches($employee, '2026-12-04', ['12:40:00' => 'id_card', '13:10:00' => 'face']);
+    Livewire::actingAs($employee->user)->test(AttendanceTracker::class)
+        ->assertSeeHtml('data-today-break')
+        ->assertSeeInOrder(['Break', '0h 30m'])
+        ->assertSee('Break Out');
+});
+
+test('the Break button is offered only during the shift, and the live feed agrees', function () {
+    $employee = bwOwnShift(['start_time' => '10:30:00', 'end_time' => '19:30:00']);
+    $service = app(AttendanceService::class);
+    $this->travelTo(Carbon::parse('2026-12-04 09:45:00'));
+    $attendance = Attendance::create(['employee_id' => $employee->id, 'date' => '2026-12-04', 'check_in' => '2026-12-04 09:40:00',
+        'status' => 'on_time', 'work_mode' => 'office']);
+
+    expect($service->breakClosedReason($attendance))->toBe('A break can be taken once your shift starts at 10:30 AM.')
+        ->and($service->startBreak($attendance))->toBeNull();
+    Livewire::actingAs($employee->user)->test(AttendanceTracker::class)->assertDontSeeHtml('data-start-break')->call('startBreak');
+    expect(BreakLog::count())->toBe(0);
+
+    $this->travelTo(Carbon::parse('2026-12-04 12:00:00'));
+    Livewire::actingAs($employee->user)->test(AttendanceTracker::class)->assertSeeHtml('data-start-break');
+    expect($service->breakClosedReason($attendance))->toBeNull();
+
+    $this->travelTo(Carbon::parse('2026-12-04 19:45:00'));
+    expect($service->breakClosedReason($attendance))->toBe('Your shift ended at 07:30 PM. A break can only be taken during your shift.');
+    Livewire::actingAs($employee->user)->test(AttendanceTracker::class)->assertDontSeeHtml('data-start-break');
+
+    // The live feed: out before the shift is "Stepped out"; out during it is a break.
+    $attendance->delete();
+    $this->travelTo(Carbon::parse('2026-12-04 14:00:00'));
+    bwPunches($employee, '2026-12-04', ['09:26:00' => 'face', '09:42:00' => 'id_card', '09:54:00' => 'face', '12:40:00' => 'id_card', '13:10:00' => 'face']);
+    $feed = collect(app(LiveAttendanceService::class)->snapshot($this->hr)['activity'])->where('employee_id', $employee->id)->sortBy('ts')
+        ->map(fn (array $e) => $e['at']->format('H:i').' '.$e['status'])->values()->all();
+
+    expect($feed)->toBe(['09:26 On Time', '09:42 Stepped out', '09:54 Back', '12:40 On Break', '13:10 Back from break']);
 });
 
 test('HR sets the break time and length on a shift; it must sit inside the shift', function () {

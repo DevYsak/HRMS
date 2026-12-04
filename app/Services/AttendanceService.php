@@ -110,16 +110,18 @@ class AttendanceService
     }
 
     /**
-     * Why a break cannot start now, or null when it can. With a scheduled
-     * break (the shift's break time and length) a break starts only inside
-     * it — never just because someone steps away earlier.
+     * Why a break cannot start now, or null when it can. A break is taken
+     * during the shift — never before it starts or after it ends — and, with
+     * a scheduled break (the shift's break time and length), only inside it.
      */
     public function breakClosedReason(Attendance $attendance, ?Carbon $now = null): ?string
     {
         $now ??= Carbon::now();
-        $shift = $attendance->employee
-            ? app(ShiftResolver::class)->resolve($attendance->employee, Carbon::parse($attendance->date->toDateString()))
-            : null;
+        if ($reason = $this->outsideShiftReason($attendance, $now)) {
+            return $reason;
+        }
+
+        $shift = $this->shiftFor($attendance);
         if (! $shift?->hasBreakWindow()) {
             return null;
         }
@@ -131,6 +133,31 @@ class AttendanceService
             $now->gte($shift->breakEnd) => 'Your break time today was '.$window.'.',
             default => null,
         };
+    }
+
+    /**
+     * Why it is not shift time now — before the shift starts or after it ends —
+     * or null during the shift (and when there is no shift to go by). The
+     * Break button is shown only during the shift.
+     */
+    public function outsideShiftReason(Attendance $attendance, ?Carbon $now = null): ?string
+    {
+        $now ??= Carbon::now();
+        $shift = $this->shiftFor($attendance);
+
+        return match (true) {
+            $shift === null => null,
+            $now->lt($shift->start) => 'A break can be taken once your shift starts at '.$shift->start->toImmutable()->userTime().'.',
+            $now->gte($shift->end) => 'Your shift ended at '.$shift->end->toImmutable()->userTime().'. A break can only be taken during your shift.',
+            default => null,
+        };
+    }
+
+    private function shiftFor(Attendance $attendance): ?ResolvedShift
+    {
+        return $attendance->employee
+            ? app(ShiftResolver::class)->resolve($attendance->employee, Carbon::parse($attendance->date->toDateString()))
+            : null;
     }
 
     public function startBreak(Attendance $attendance): ?BreakLog

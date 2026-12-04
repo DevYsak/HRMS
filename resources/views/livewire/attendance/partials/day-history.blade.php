@@ -177,7 +177,8 @@
                                     $gapAway = (int) ($session['break_after_away'] ?? 0);
                                 @endphp
                                 <li class="ml-5 border-l-2 border-dashed border-zinc-200 py-0.5 pl-6 text-xs text-zinc-500 dark:border-white/10 dark:text-zinc-400" data-history-gap>
-                                    @if($gapAway === 0)Break {{ $short($gapBreak) }}
+                                    @if($gapBreak === 0 && $gapAway === 0)Out {{ $short((int) $session['break_after']) }} · outside shift hours
+                                    @elseif($gapAway === 0)Break {{ $short($gapBreak) }}@if($gapBreak < (int) $session['break_after']) <span class="text-zinc-400">· out {{ $short((int) $session['break_after']) }}, partly outside shift hours</span>@endif
                                     @elseif($gapBreak === 0)<span class="text-rose-600 dark:text-rose-400">Away {{ $short($gapAway) }}</span>
                                     @else<span class="text-rose-600 dark:text-rose-400">Away {{ $short($gapAway) }}</span> · break {{ $short($gapBreak) }}
                                     @endif

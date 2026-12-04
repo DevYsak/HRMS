@@ -23,7 +23,10 @@
 
     <dl class="mt-3 divide-y divide-zinc-100 dark:divide-white/[0.06]">
         <div class="{{ $line }}"><span class="{{ $icon }} bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-300"><flux:icon.clock variant="mini" class="size-4" /></span><dt class="flex-1 text-zinc-600 dark:text-slate-400">Worked</dt><dd class="font-bold tabular-nums text-zinc-900 dark:text-white">{{ $hm($workedMin) }}</dd></div>
-        <div class="{{ $line }}"><span class="{{ $icon }} bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-300"><flux:icon.pause variant="mini" class="size-4" /></span><dt class="flex-1 text-zinc-600 dark:text-slate-400">Break @if($breakWindow ?? null)<span class="text-xs text-zinc-400">· {{ $breakWindow }}</span>@endif</dt><dd @class(['font-bold tabular-nums', 'text-orange-600 dark:text-orange-400' => $breakOver, 'text-zinc-900 dark:text-white' => ! $breakOver])>{{ $hm($breakMin) }}</dd></div>
+        {{-- Only time out during the shift is a break: none yet, no row. --}}
+        @if($breakMin > 0 || $activeBreak)
+        <div class="{{ $line }}" data-today-break><span class="{{ $icon }} bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-300"><flux:icon.pause variant="mini" class="size-4" /></span><dt class="flex-1 text-zinc-600 dark:text-slate-400">Break @if($breakWindow ?? null)<span class="text-xs text-zinc-400">· {{ $breakWindow }}</span>@endif</dt><dd @class(['font-bold tabular-nums', 'text-orange-600 dark:text-orange-400' => $breakOver, 'text-zinc-900 dark:text-white' => ! $breakOver])>{{ $hm($breakMin) }}</dd></div>
+        @endif
         @if(($awayMin ?? 0) > 0)
             <div class="{{ $line }}" data-today-away><span class="{{ $icon }} bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300"><flux:icon.arrow-right-start-on-rectangle variant="mini" class="size-4" /></span><dt class="flex-1 text-zinc-600 dark:text-slate-400">Away <span class="text-xs text-zinc-400">· out outside the break time</span></dt><dd class="font-bold tabular-nums text-rose-600 dark:text-rose-400">{{ $hm($awayMin) }}</dd></div>
         @endif
@@ -34,7 +37,7 @@
 
     <p class="mt-3 flex gap-2 rounded-xl bg-zinc-50 p-2.5 text-[11px] leading-snug text-zinc-500 dark:bg-white/[0.03] dark:text-slate-400">
         <flux:icon.information-circle class="size-4 shrink-0" />
-        <span>Worked = last OUT − first IN. Breaks are shown for information and never deducted.</span>
+        <span>Worked = last OUT − first IN. A break is time out during your shift; it is shown for information and never deducted.</span>
     </p>
 
     <div class="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3 text-sm dark:border-white/[0.06]">

@@ -35,11 +35,29 @@ readonly class ResolvedShift
         return $this->breakStart !== null && $this->breakEnd !== null && $this->breakEnd->gt($this->breakStart);
     }
 
+    /** Whether a moment is within the shift's hours (from its start, until its end). */
+    public function coversTime(CarbonInterface $at): bool
+    {
+        return $at->gte($this->start) && $at->lt($this->end);
+    }
+
+    /**
+     * Whether stepping out at this moment starts a break: during the shift's
+     * hours and, when the shift has a break time, inside it.
+     */
+    public function isBreakTime(CarbonInterface $at): bool
+    {
+        return $this->coversTime($at)
+            && (! $this->hasBreakWindow() || ($at->gte($this->breakStart) && $at->lt($this->breakEnd)));
+    }
+
     /**
      * Split a stretch of time out (an OUT to the next IN) into break and time
-     * away, in whole minutes: the break is the part inside the shift's break
-     * window, the rest is time away. Without a break window every minute out
-     * is break (the rule before break windows existed).
+     * away, in whole minutes. Only the part during the shift's hours counts:
+     * time out before the shift starts or after it ends is neither (4 Dec
+     * 2026). Of that part, the break is what falls inside the shift's break
+     * window and the rest is time away; without a break window it is all
+     * break.
      *
      * @return array{0: int, 1: int} [break minutes, away minutes]
      */
@@ -56,15 +74,29 @@ readonly class ResolvedShift
     public static function split(?self $shift, CarbonInterface $from, CarbonInterface $to): array
     {
         $total = (int) max(0, $from->diffInMinutes($to));
-        if ($shift === null || ! $shift->hasBreakWindow() || $total === 0) {
+        if ($shift === null || $total === 0) {
             return [$total, 0];
         }
 
-        $overlapStart = max($from->getTimestamp(), $shift->breakStart->getTimestamp());
-        $overlapEnd = min($to->getTimestamp(), $shift->breakEnd->getTimestamp());
-        $break = min($total, (int) floor(max(0, $overlapEnd - $overlapStart) / 60));
+        $inShift = min($total, self::overlapMinutes($from, $to, $shift->start, $shift->end));
+        if (! $shift->hasBreakWindow()) {
+            return [$inShift, 0];
+        }
 
-        return [$break, $total - $break];
+        // The break window, within the shift's hours.
+        $windowStart = $shift->breakStart->max($shift->start);
+        $windowEnd = $shift->breakEnd->min($shift->end);
+        $break = $windowEnd->gt($windowStart) ? min($inShift, self::overlapMinutes($from, $to, $windowStart, $windowEnd)) : 0;
+
+        return [$break, $inShift - $break];
+    }
+
+    /** Whole minutes two stretches of time share. */
+    private static function overlapMinutes(CarbonInterface $from, CarbonInterface $to, CarbonInterface $start, CarbonInterface $end): int
+    {
+        $seconds = min($to->getTimestamp(), $end->getTimestamp()) - max($from->getTimestamp(), $start->getTimestamp());
+
+        return (int) floor(max(0, $seconds) / 60);
     }
 
     /** The instant after which an arrival is counted late (start + grace). */

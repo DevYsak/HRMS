@@ -482,10 +482,10 @@ class LiveAttendanceService
                 continue;
             }
 
-            // With a scheduled break (shift break time + length), time out is a
-            // break only inside that window: stepping out earlier is "Stepped
-            // out", and the break starts at the break time. Without one, every
-            // OUT followed by an IN is a break, as before.
+            // Time out is a break only during the shift and, with a scheduled
+            // break (shift break time + length), inside that window: stepping
+            // out before the shift, after it, or before the break time is
+            // "Stepped out" — and a break then starts at the break time.
             $shift = $day->shift;
             $window = $shift?->hasBreakWindow() ? $shift : null;
             $at = fn (int $ms) => Carbon::createFromTimestampMs($ms, config('app.timezone'));
@@ -497,8 +497,8 @@ class LiveAttendanceService
                 $isReg = ($node['source'] ?? '') === 'regularisation';
                 $outBreak = $window && $nextIn && $node['dir'] === 'OUT'
                     ? ResolvedShift::split($window, $at($node['ts_ms']), $at($nextIn['ts_ms'])) : null;
-                $returnBreak = $window && $afterOut && $node['dir'] === 'IN'
-                    ? ResolvedShift::split($window, $at($prev['ts_ms']), $at($node['ts_ms']))[0] > 0 : $afterOut;
+                $returnBreak = $shift && $afterOut && $node['dir'] === 'IN'
+                    ? ResolvedShift::split($shift, $at($prev['ts_ms']), $at($node['ts_ms']))[0] > 0 : $afterOut;
 
                 [$event, $status] = match (true) {
                     $isReg => ['REGULARISED', 'Regularised '.$node['dir']],
@@ -506,8 +506,7 @@ class LiveAttendanceService
                     $node['dir'] === 'IN' && $i === 0 => ['IN', $day->isLate ? 'Late' : 'On Time'],
                     $node['dir'] === 'IN' && $afterOut => ['IN', $returnBreak ? 'Back from break' : 'Back'],
                     $node['dir'] === 'IN' => ['IN', 'Working'],
-                    $nextIn !== null && $outBreak === null => ['BREAK', 'On Break'],
-                    $nextIn !== null && $at($node['ts_ms'])->gte($window->breakStart) && $at($node['ts_ms'])->lt($window->breakEnd) => ['BREAK', 'On Break'],
+                    $nextIn !== null && ($shift === null || $shift->isBreakTime($at($node['ts_ms']))) => ['BREAK', 'On Break'],
                     $nextIn !== null => ['OUT', 'Stepped out'],
                     default => ['OUT', 'Checked Out'],
                 };

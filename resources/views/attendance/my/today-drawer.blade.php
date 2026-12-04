@@ -34,12 +34,13 @@
         // also holds while a session is still open: an OUT with a later IN is a
         // break, and the IN after it a return.
         $laterIn = collect(array_slice($nodes, $i + 1))->contains(fn ($n) => $n['type'] !== 'missing' && $n['dir'] === 'IN');
+        // Only during the shift (and its break time, when set): before or after it, they stepped out.
         if ($kind === 'out' && $laterIn) {
-            $kind = 'break';
+            $kind = $isBreakTime((int) $node['ts_ms']) ? 'break' : 'stepped';
         } elseif ($kind === 'in' && $prevWasBreak) {
-            $kind = 'resume';
+            $kind = $prevWasBreak === 'break' ? 'resume' : 'back';
         }
-        $prevWasBreak = $kind === 'break';
+        $prevWasBreak = in_array($kind, ['break', 'stepped'], true) ? $kind : false;
         $isReg = ($node['source'] ?? '') === 'regularisation';
         [$statusLabel, $statusClass] = match (true) {
             $isMissing => ['Missing '.$node['dir'], 'bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400'],
@@ -47,6 +48,8 @@
             $node['type'] === 'live' && $isLive => ['Working', 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400'],
             $kind === 'break' => ['Break Out', 'bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400'],
             $kind === 'resume' => ['Break In', 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400'],
+            $kind === 'stepped' => ['Stepped out', 'bg-zinc-100 text-zinc-700 dark:bg-white/[0.06] dark:text-slate-300'],
+            $kind === 'back' => ['Back', 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400'],
             default => ['Present', 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400'],
         };
         $rows[] = [

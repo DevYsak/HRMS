@@ -73,7 +73,7 @@
         </div>
         <div class="mt-3 flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-slate-400">
             <span>of {{ $hm($targetMin) }} shift</span>
-            <span>Break <span @class(['font-semibold', 'text-orange-600 dark:text-orange-400' => $breakAllowance > 0 && $breakMin > $breakAllowance, 'text-zinc-700 dark:text-slate-200' => ! ($breakAllowance > 0 && $breakMin > $breakAllowance)])>{{ $breakMin }}m</span>@if($breakAllowance > 0) / {{ $breakAllowance }}m @endif</span>
+            @if($breakMin > 0)<span data-kpi-break>Break <span @class(['font-semibold', 'text-orange-600 dark:text-orange-400' => $breakAllowance > 0 && $breakMin > $breakAllowance, 'text-zinc-700 dark:text-slate-200' => ! ($breakAllowance > 0 && $breakMin > $breakAllowance)])>{{ $breakMin }}m</span>@if($breakAllowance > 0) / {{ $breakAllowance }}m @endif</span>@endif
         </div>
         <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-sky-100 dark:bg-white/[0.06]" role="progressbar" aria-label="Share of today's shift worked" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $workedPct }}">
             <div class="h-full rounded-full bg-gradient-to-r from-sky-400 to-blue-600 motion-safe:transition-all motion-safe:duration-700" style="width: {{ $workedPct }}%" :style="`width: ${pct}%`"></div>
